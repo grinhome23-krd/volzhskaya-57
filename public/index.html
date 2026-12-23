@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101411"><title>ВОЛЖСКАЯ 57 — шиномонтаж</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="/"><span class="mark">57</span><span>ВОЛЖСКАЯ <b>57</b><small>ШИНОМОНТАЖ · КРАСНОДАР</small></span></a><a class="phone" id="headerPhone" href="#booking">Записаться</a></header>
+<main>
+<section class="hero">
+<div class="eyebrow">БЫСТРО · ЧЕСТНО · ПО ДЕЛУ</div>
+<h1>ТВОИ КОЛЁСА.<br><em>НАШЕ ДЕЛО.</em></h1>
+<p>Профессиональный шиномонтаж на Волжской, 57. Запишись онлайн — подберём удобное время.</p>
+<div class="hero-actions"><a class="btn primary" href="#booking">Записаться онлайн <span>↗</span></a><a class="btn ghost" href="#services">Наши услуги</a></div>
+<div class="hero-meta"><span><i></i> ЕЖЕДНЕВНО 09:00–21:00</span><span>КРАСНОДАР · ВОЛЖСКАЯ, 57</span></div>
+</section>
+<section class="section" id="services"><div class="section-head"><div><div class="eyebrow">ПРАЙС-ЛИСТ</div><h2>Услуги и цены</h2></div><p>Стоимость ориентировочная. Точная цена зависит от размера диска и состояния колеса.</p></div><div id="servicesGrid" class="services-grid"></div></section>
+<section class="booking section" id="booking"><div class="section-head"><div><div class="eyebrow">ОНЛАЙН-ЗАПИСЬ</div><h2>Выбери время</h2></div><p>Один пост — одна запись на выбранное время. После заявки мы подтвердим визит.</p></div>
+<form id="bookingForm" class="booking-form">
+<label>Ваше имя<input name="customerName" required placeholder="Как к вам обращаться"></label>
+<label>Телефон<input name="phone" required placeholder="+7 (___) ___-__-__"></label>
+<label>Автомобиль<input name="vehicle" placeholder="Например, Kia Rio"></label>
+<label>Услуга<select name="serviceId" id="serviceSelect" required></select></label>
+<label>Дата<input name="date" id="dateInput" type="date" required></label>
+<label>Время<select name="time" id="timeSelect" required><option value="">Сначала выберите дату</option></select></label>
+<label class="wide">Комментарий<textarea name="comment" rows="3" placeholder="Дополнительная информация (необязательно)"></textarea></label>
+<div class="wide"><button class="btn primary" type="submit">Отправить заявку <span>↗</span></button><p class="form-note" id="formMessage">Оплата на месте. Отправка заявки бесплатна.</p></div>
+</form></section>
+<section class="bottom section"><div><div class="eyebrow">МЫ РЯДОМ</div><h2>Заезжай на Волжскую.</h2><p id="address">Краснодар, ул. Волжская, 57</p></div><div class="hours"><b>РЕЖИМ РАБОТЫ</b><strong>09:00 — 21:00</strong><span>Без выходных</span></div></section>
+</main>
+<footer>© <span id="year"></span> ВОЛЖСКАЯ 57 <a href="/admin.html">Администрирование</a></footer>
+<script src="/app.js"></script>
+</body></html>

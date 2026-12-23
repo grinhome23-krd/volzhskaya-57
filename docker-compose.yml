@@ -1,0 +1,12 @@
+services:
+  volzhskaya57:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      SESSION_SECRET: ${SESSION_SECRET:-change-this-secret}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-this-password}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
