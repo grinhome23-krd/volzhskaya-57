@@ -1,34 +1,164 @@
 <!doctype html>
 <html lang="ru">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101411"><title>ВОЛЖСКАЯ 57 — шиномонтаж</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ВОЛЖСКАЯ 57 — шиномонтаж в Краснодаре | Онлайн-запись</title>
+<meta name="description" content="Профессиональный шиномонтаж на Волжской, 57 в Краснодаре. Снятие и установка колёс, балансировка, ремонт проколов. Онлайн-запись на удобное время, ежедневно с 09:00 до 21:00.">
+<meta name="theme-color" content="#0d0f0e">
+<meta property="og:title" content="ВОЛЖСКАЯ 57 — шиномонтаж в Краснодаре">
+<meta property="og:description" content="Твои колёса — наша забота. Онлайн-запись на шиномонтаж в Краснодаре, ул. Волжская, 57.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/img/hero.jpg">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top"><a class="brand" href="/"><span class="mark">57</span><span>ВОЛЖСКАЯ <b>57</b><small>ШИНОМОНТАЖ · КРАСНОДАР</small></span></a><a class="phone" id="headerPhone" href="#booking">Записаться</a></header>
+
+<header class="top">
+  <div class="container top-inner">
+    <a class="brand" href="/">
+      <span class="mark">57</span>
+      <span>ВОЛЖСКАЯ <b>57</b><small>ШИНОМОНТАЖ · КРАСНОДАР</small></span>
+    </a>
+    <nav class="main-nav" id="mainNav">
+      <a href="/#services">Услуги</a>
+      <a href="/#services">Цены</a>
+      <a href="/#about">О нас</a>
+      <a href="/#contacts">Контакты</a>
+    </nav>
+    <span class="top-spacer"></span>
+    <a class="phone-link" id="headerPhone" href="/booking.html" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+      <span id="headerPhoneText">Записаться</span>
+    </a>
+    <a class="btn primary small" href="/booking.html" id="headerCta">Записаться</a>
+    <button class="burger" id="burger" aria-label="Меню" aria-expanded="false">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+  </div>
+</header>
+
 <main>
-<section class="hero">
-<div class="eyebrow">БЫСТРО · ЧЕСТНО · ПО ДЕЛУ</div>
-<h1>ТВОИ КОЛЁСА.<br><em>НАШЕ ДЕЛО.</em></h1>
-<p>Профессиональный шиномонтаж на Волжской, 57. Запишись онлайн — подберём удобное время.</p>
-<div class="hero-actions"><a class="btn primary" href="#booking">Записаться онлайн <span>↗</span></a><a class="btn ghost" href="#services">Наши услуги</a></div>
-<div class="hero-meta"><span><i></i> ЕЖЕДНЕВНО 09:00–21:00</span><span>КРАСНОДАР · ВОЛЖСКАЯ, 57</span></div>
-</section>
-<section class="section" id="services"><div class="section-head"><div><div class="eyebrow">ПРАЙС-ЛИСТ</div><h2>Услуги и цены</h2></div><p>Стоимость ориентировочная. Точная цена зависит от размера диска и состояния колеса.</p></div><div id="servicesGrid" class="services-grid"></div></section>
-<section class="booking section" id="booking"><div class="section-head"><div><div class="eyebrow">ОНЛАЙН-ЗАПИСЬ</div><h2>Выбери время</h2></div><p>Один пост — одна запись на выбранное время. После заявки мы подтвердим визит.</p></div>
-<form id="bookingForm" class="booking-form">
-<label>Ваше имя<input name="customerName" required placeholder="Как к вам обращаться"></label>
-<label>Телефон<input name="phone" required placeholder="+7 (___) ___-__-__"></label>
-<label>Автомобиль<input name="vehicle" placeholder="Например, Kia Rio"></label>
-<label>Услуга<select name="serviceId" id="serviceSelect" required></select></label>
-<label>Дата<input name="date" id="dateInput" type="date" required></label>
-<label>Время<select name="time" id="timeSelect" required><option value="">Сначала выберите дату</option></select></label>
-<label class="wide">Комментарий<textarea name="comment" rows="3" placeholder="Дополнительная информация (необязательно)"></textarea></label>
-<div class="wide"><button class="btn primary" type="submit">Отправить заявку <span>↗</span></button><p class="form-note" id="formMessage">Оплата на месте. Отправка заявки бесплатна.</p></div>
-</form></section>
-<section class="bottom section"><div><div class="eyebrow">МЫ РЯДОМ</div><h2>Заезжай на Волжскую.</h2><p id="address">Краснодар, ул. Волжская, 57</p></div><div class="hours"><b>РЕЖИМ РАБОТЫ</b><strong>09:00 — 21:00</strong><span>Без выходных</span></div></section>
+  <section class="hero">
+    <div class="container hero-inner">
+      <div>
+        <span class="badge"><i></i> ПРОФЕССИОНАЛЬНЫЙ ШИНОМОНАЖ В КРАСНОДАРЕ</span>
+        <h1>ТВОИ КОЛЁСА.<br><em>НАША ЗАБОТА</em></h1>
+        <p class="hero-sub">Быстро, качественно и честно по цене. Запишись онлайн за пару кликов — подберём удобное время и подготовим пост к твоему приезду.</p>
+        <div class="hero-chips">
+          <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> Краснодар, Волжская, 57</span>
+          <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Ежедневно с 09:00 до 21:00</span>
+        </div>
+        <div class="hero-actions">
+          <a class="btn primary" href="/booking.html">Записаться онлайн →</a>
+          <a class="btn ghost" href="#services">Узнать цены</a>
+        </div>
+      </div>
+      <div class="hero-media">
+        <img src="/img/hero.jpg" alt="Шиномонтаж ВОЛЖСКАЯ 57 — мастер устанавливает колесо" width="800" height="680">
+      </div>
+    </div>
+  </section>
+
+  <section class="advantages">
+    <div class="container">
+      <div class="adv-grid">
+        <div class="adv-card">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+          <div><b>Современное оборудование</b><span>Стенды и балансировка с точностью до грамма</span></div>
+        </div>
+        <div class="adv-card">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+          <div><b>Опытные мастера</b><span>Бережно с любым диском: от штамповки до литья</span></div>
+        </div>
+        <div class="adv-card">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+          <div><b>Честные цены</b><span>Стоимость известна до начала работ</span></div>
+        </div>
+        <div class="adv-card">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <div><b>Быстрая запись</b><span>Онлайн за пару кликов, без звонков и ожидания</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="services">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Прайс-лист</div>
+          <h2>Наши услуги</h2>
+        </div>
+        <p>Стоимость ориентировочная — точная цена зависит от размера диска и состояния колеса. Оплата на месте.</p>
+      </div>
+      <div class="services-grid" id="servicesGrid"></div>
+    </div>
+  </section>
+
+  <section class="section bg2" id="about">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">О нас</div>
+          <h2>Почему выбирают нас?</h2>
+        </div>
+      </div>
+      <div class="about-grid">
+        <ul class="check-list panel">
+          <li>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            <div><b>Удобное расположение</b><span>Краснодар, ул. Волжская, 57 — легко найти и удобно заехать</span></div>
+          </li>
+          <li>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            <div><b>Работаем ежедневно</b><span>С 09:00 до 21:00, без выходных — запишись когда удобно</span></div>
+          </li>
+          <li>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            <div><b>Один пост — одна запись</b><span>На выбранное время работает только ты: без очередей и суеты</span></div>
+          </li>
+          <li>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            <div><b>Гарантия на работы</b><span>Если что-то пойдёт не так — исправим бесплатно</span></div>
+          </li>
+        </ul>
+        <div class="panel" id="contacts">
+          <div class="eyebrow">Наши контакты</div>
+          <div class="contact-rows">
+            <div class="row">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span id="address">Краснодар, ул. Волжская, 57</span>
+            </div>
+            <div class="row" id="phoneRow" hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              <a id="phoneValue" href="#"></a>
+            </div>
+            <div class="row">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span id="hours">Ежедневно 09:00 — 21:00</span>
+            </div>
+          </div>
+          <a class="btn primary mt" id="routeLink" href="#" target="_blank" rel="noopener">Построить маршрут →</a>
+          <p class="map-note">Карта появится здесь после подключения картографического сервиса. Адрес и маршрут доступны по кнопке выше.</p>
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
-<footer>© <span id="year"></span> ВОЛЖСКАЯ 57 <a href="/admin.html">Администрирование</a></footer>
+
+<footer>
+  <div class="container foot">
+    <div>© <span id="year"></span> ВОЛЖСКАЯ 57 · Шиномонтаж, Краснодар</div>
+    <div class="foot-nav">
+      <a href="/#services">Услуги</a>
+      <a href="/booking.html">Запись онлайн</a>
+      <a href="/admin.html">Администрирование</a>
+    </div>
+  </div>
+</footer>
+
 <script src="/app.js"></script>
-</body></html>
+</body>
+</html>
