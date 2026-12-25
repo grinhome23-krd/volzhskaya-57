@@ -3,9 +3,12 @@ const session = require('express-session');
 const helmet = require('helmet');
 const Database = require('better-sqlite3');
 const path = require('path');
+const fs = require('fs');
 
 const app = express();
-const db = new Database(path.join(__dirname, 'data', 'volzhskaya57.db'));
+const dataDir = path.join(__dirname, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const db = new Database(path.join(dataDir, 'volzhskaya57.db'));
 db.pragma('journal_mode = WAL');
 db.exec(`
 CREATE TABLE IF NOT EXISTS services (
@@ -41,7 +44,7 @@ app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json());
 app.use(express.urlencoded({extended:false}));
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'change-this-secret-before-deploying',
+  secret: process.env.SESSION_SECRET || (process.env.NODE_ENV === 'production' ? (() => { throw new Error('SESSION_SECRET обязателен в production'); })() : 'local-development-only-secret-change-me'),
   resave: false, saveUninitialized: false,
   cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8*60*60*1000 }
 }));
@@ -50,7 +53,7 @@ app.use(express.static(path.join(__dirname,'public')));
 const getSettings = () => Object.fromEntries(db.prepare('SELECT key,value FROM settings').all().map(x=>[x.key,x.value]));
 const isAdmin = (req,res,next) => req.session && req.session.admin ? next() : res.status(401).json({error:'Требуется вход администратора'});
 const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && s >= new Date().toISOString().slice(0,10);
-const validTime = s => /^(09|1[0-9]|20):([0-5][0-9])$/.test(s);
+const validTime = s => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
 
 app.get('/api/public', (req,res) => {
   res.json({settings:getSettings(), services:db.prepare('SELECT id,name,description,price,duration FROM services WHERE active=1 ORDER BY price').all()});
@@ -79,8 +82,14 @@ app.post('/api/bookings', (req,res) => {
   const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
   if(mins(time)<mins(settings.opening)||mins(time)+service.duration>mins(settings.closing)) return res.status(400).json({error:'Время вне графика работы'});
   const insert=db.transaction(()=>{
-    const clash=db.prepare("SELECT id FROM bookings WHERE booking_date=? AND booking_time=? AND status!='cancelled'").get(date,time);
-    if(clash) throw new Error('Это время уже занято. Выберите другое.');
+    const requestedStart = mins(time), requestedEnd = requestedStart + service.duration;
+    const existing = db.prepare("SELECT booking_time, service_id FROM bookings WHERE booking_date=? AND status!='cancelled'").all(date);
+    const conflict = existing.some(row => {
+      const otherService = db.prepare('SELECT duration FROM services WHERE id=?').get(row.service_id);
+      const otherStart = mins(row.booking_time), otherEnd = otherStart + (otherService?.duration || 30);
+      return requestedStart < otherEnd && otherStart < requestedEnd;
+    });
+    if(conflict) throw new Error('Это время пересекается с другой записью. Выберите другое.');
     return db.prepare(`INSERT INTO bookings(customer_name,phone,vehicle,service_id,booking_date,booking_time,comment)
       VALUES(?,?,?,?,?,?,?)`).run(customerName.trim(),phone.trim(),vehicle.trim(),service.id,date,time,comment.trim()).lastInsertRowid;
   });
@@ -89,7 +98,7 @@ app.post('/api/bookings', (req,res) => {
 });
 app.post('/api/admin/login',(req,res)=>{
   const password=String(req.body.password||'');
-  if(password && password===(process.env.ADMIN_PASSWORD||'change-this-password')) {req.session.admin=true; return res.json({ok:true});}
+  if(password && process.env.ADMIN_PASSWORD && password===process.env.ADMIN_PASSWORD) {req.session.admin=true; return res.json({ok:true});}
   res.status(401).json({error:'Неверный пароль'});
 });
 app.post('/api/admin/logout',(req,res)=>{req.session.destroy(()=>res.json({ok:true}));});
@@ -107,7 +116,7 @@ app.patch('/api/admin/bookings/:id',isAdmin,(req,res)=>{
 app.get('/api/admin/services',isAdmin,(req,res)=>res.json(db.prepare('SELECT * FROM services ORDER BY id').all()));
 app.post('/api/admin/services',isAdmin,(req,res)=>{
   const {name,description='',price,duration=30}=req.body;
-  if(!name || !Number.isFinite(Number(price)) || Number(price)<0) return res.status(400).json({error:'Проверьте название и цену'});
+  if(!name || !Number.isFinite(Number(price)) || Number(price)<0 || !Number.isInteger(Number(duration)) || Number(duration)<5 || Number(duration)>600) return res.status(400).json({error:'Проверьте название и цену'});
   const r=db.prepare('INSERT INTO services(name,description,price,duration) VALUES(?,?,?,?)').run(name,description,Number(price),Number(duration));
   res.json({id:r.lastInsertRowid});
 });
