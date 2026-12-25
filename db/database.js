@@ -35,6 +35,8 @@ const MIGRATIONS = [
       }
 
       // ---------- Основная схема ----------
+      // индексы старой версии сохраняют имена после RENAME таблиц — освобождаем их
+      db.exec('DROP INDEX IF EXISTS idx_bookings_date; DROP INDEX IF EXISTS idx_bookings_status;');
       db.exec(`
       CREATE TABLE users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -196,7 +198,7 @@ const MIGRATIONS = [
 
       // ---------- Перенос данных прототипа ----------
       if (legacyServices.length) {
-        const insSvc = db.prepare("INSERT INTO services(id,name,description,price,duration_min,price_prefix,active,sort_order) VALUES(?,?,?,?,'exact',?,?)");
+        const insSvc = db.prepare("INSERT INTO services(id,name,description,price,duration_min,price_prefix,active,sort_order) VALUES(?,?,?,?,?,'exact',?,?)");
         for (const s of legacyServices) insSvc.run(s.id, s.name, s.description || '', s.price, s.duration ?? 30, s.active ?? 1, s.id * 10);
       }
       if (legacyBookings.length) {

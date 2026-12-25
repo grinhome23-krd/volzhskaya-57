@@ -10,9 +10,12 @@
     "smoke": "node tests/smoke.mjs",
     "create-admin": "node scripts/create-admin.js",
     "backup": "node scripts/backup.js",
-    "demo-data": "node scripts/demo-data.js"
+    "demo-data": "node scripts/demo-data.js",
+    "test:migration": "node tests/legacy-migration.cjs"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
     "express": "^4.21.2",
