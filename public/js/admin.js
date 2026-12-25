@@ -1,0 +1,468 @@
+// Административная панель, часть 1: каркас, обзор, записи, услуги, клиенты, расписание.
+// Часть 2 (admin2.js): мастера, смены, финансы, оплата, уведомления, журнал, настройки.
+'use strict';
+
+window.A = { sections: {} };
+
+(async () => {
+  const me = await api('/api/auth/me').catch(() => ({ user: null }));
+  if (me.user && me.user.role === 'admin') enterAdmin(me.user);
+  else showLogin();
+})();
+
+function showLogin() {
+  el('loginSection').classList.remove('hidden');
+  el('adminApp').classList.add('hidden');
+  el('logoutBtn').classList.add('hidden');
+}
+el('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  el('loginErr').textContent = '';
+  try {
+    const r = await api('/api/auth/login', { method: 'POST', body: { phone: el('loginPhone').value.trim(), password: el('loginPassword').value } });
+    if (r.user.role !== 'admin') { el('loginErr').textContent = 'Вход только для администратора.'; return; }
+    enterAdmin(r.user);
+  } catch (err) { el('loginErr').textContent = err.message; }
+});
+el('logoutBtn').addEventListener('click', async () => {
+  await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  showLogin();
+});
+
+function enterAdmin(user) {
+  el('loginSection').classList.add('hidden');
+  el('adminApp').classList.remove('hidden');
+  el('logoutBtn').classList.remove('hidden');
+  el('whoBox').hidden = false;
+  el('whoName').textContent = user.name;
+  document.querySelectorAll('#sideNav a[data-sec]').forEach(a => a.addEventListener('click', e => {
+    document.querySelectorAll('#sideNav a').forEach(x => x.classList.remove('active'));
+    a.classList.add('active');
+  }));
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+function route() {
+  const sec = (location.hash || '#dashboard').slice(1);
+  const fn = A.sections[sec] || A.sections.dashboard;
+  document.querySelectorAll('#sideNav a[data-sec]').forEach(a => a.classList.toggle('active', a.dataset.sec === (A.sections[sec] ? sec : 'dashboard')));
+  const box = el('tabContent');
+  box.innerHTML = `<div class="loading-block"><div class="spinner"></div></div>`;
+  Promise.resolve(fn(box)).catch(e => {
+    if (e.status === 401) showLogin();
+    else box.innerHTML = `<div class="empty">Ошибка: ${esc(e.message)}</div>`;
+  });
+}
+A.route = route;
+
+/* ================================ ОБЗОР ================================ */
+A.sections.dashboard = async box => {
+  const d = await api('/api/admin/dashboard');
+  box.innerHTML = `
+    <div class="cab-head"><h1>Обзор</h1><span class="muted small">Данные: ${fmtDate(d.today)}</span></div>
+    <div class="cab-grid">
+      <div class="kpi accent"><div class="kpi-label">Записей на сегодня</div><div class="kpi-value">${d.bookingsToday}</div><div class="kpi-sub">новых без ответа: ${d.newCount}</div></div>
+      <div class="kpi"><div class="kpi-label">Выполнено заказов сегодня</div><div class="kpi-value">${d.doneToday}</div></div>
+      <div class="kpi"><div class="kpi-label">Загрузка поста сегодня</div><div class="kpi-value acc">${d.postLoadPercent}%</div><div class="kpi-sub">${d.busyMinutes} из ${d.openMinutes} минут</div></div>
+      <div class="kpi"><div class="kpi-label">Выручка за месяц</div><div class="kpi-value">${money(d.monthRevenue)}</div><div class="kpi-sub">по выполненным заказам</div></div>
+      <div class="kpi"><div class="kpi-label">Активных мастеров</div><div class="kpi-value">${d.masters}</div></div>
+      <div class="kpi"><div class="kpi-label">Открытых смен</div><div class="kpi-value">${d.openShifts.length}</div></div>
+    </div>
+    <div class="panel mb">
+      <div class="eyebrow">Открытые смены</div>
+      ${d.openShifts.length ? d.openShifts.map(s => `<div class="money-line"><span>${esc(s.master_name)}</span><span class="val">с ${fmtDT(s.started_at)}</span></div>`).join('') : '<p class="muted">Нет открытых смен</p>'}
+    </div>
+    <div class="panel mb">
+      <div class="eyebrow">Последние закрытые смены</div>
+      ${d.lastClosed.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Мастер</th><th>Начало</th><th>Закрыта</th><th>Работы</th><th>К выплате</th></tr></thead><tbody>
+        ${d.lastClosed.map(s => `<tr><td>${esc(s.master_name)}</td><td>${fmtDT(s.started_at)}</td><td>${fmtDT(s.closed_at)}</td><td class="num">${s.total_work_cost != null ? money(s.total_work_cost) : '—'}</td><td class="num" style="color:var(--accent)">${s.payout != null ? money(s.payout) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">Смены ещё не закрывались</p>'}
+    </div>
+    <div class="panel">
+      <div class="eyebrow">Последние записи</div>
+      ${d.lastBookings.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Услуга</th><th>Источник</th><th>Статус</th></tr></thead><tbody>
+        ${d.lastBookings.map(b => `<tr><td>${b.id}</td><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.client_name)}</td><td>${esc(b.service_name)}</td><td><span class="tag ${b.source === 'admin' ? 'acc' : ''}">${b.source === 'admin' ? 'админ' : 'сайт'}</span></td><td>${statusBadge(b.status)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">Записей пока нет</p>'}
+    </div>`;
+};
+
+/* ================================ ЗАПИСИ ================================ */
+A.sections.bookings = async box => {
+  box.innerHTML = `
+    <div class="cab-head"><h1>Записи</h1><div class="btn-row"><button class="btn primary" id="newBooking">+ Создать запись</button></div></div>
+    <div class="filters">
+      <label class="field">С даты<input type="date" id="fFrom"></label>
+      <label class="field">По дату<input type="date" id="fTo"></label>
+      <label class="field">Статус<select id="fStatus">
+        <option value="">Все статусы</option>
+        ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v.ru}</option>`).join('')}
+      </select></label>
+      <label class="field">Поиск (имя/телефон)<input id="fQ" placeholder="Иванов, +7…"></label>
+      <button class="btn ghost" id="fApply">Применить</button>
+    </div>
+    <div id="bkList"></div>`;
+  const load = async () => {
+    const p = new URLSearchParams();
+    if (el('fFrom').value) p.set('from', el('fFrom').value);
+    if (el('fTo').value) p.set('to', el('fTo').value);
+    if (el('fStatus').value) p.set('status', el('fStatus').value);
+    if (el('fQ').value.trim()) p.set('q', el('fQ').value.trim());
+    const rows = await api('/api/admin/bookings?' + p.toString());
+    renderBookings(rows);
+  };
+  const renderBookings = rows => {
+    const list = el('bkList');
+    if (!rows.length) { list.innerHTML = `<div class="empty">Записей по фильтру нет.</div>`; return; }
+    list.innerHTML = `<div class="table-wrap"><table class="tbl">
+      <thead><tr><th>№</th><th>Дата и время</th><th>Клиент</th><th>Услуга</th><th>Цена</th><th>Мастер</th><th>Источник</th><th>Статус</th><th>Действия</th></tr></thead>
+      <tbody>${rows.map(b => `
+        <tr>
+          <td>${b.id}</td>
+          <td>${fmtDate(b.date)}, ${b.start_time}–${b.end_time}</td>
+          <td>${esc(b.client_name)}<br><span class="muted small">${fmtPhone(b.client_phone)}</span></td>
+          <td>${esc(b.service_name)}</td>
+          <td class="num">${money(b.items_total || b.price)}</td>
+          <td>${b.master_name ? esc(b.master_name) : '<span class="muted">—</span>'}</td>
+          <td><span class="tag ${b.source === 'admin' ? 'acc' : ''}">${b.source === 'admin' ? 'админ' : 'сайт'}</span></td>
+          <td>${statusBadge(b.status)}</td>
+          <td>
+            <div class="btn-row">
+              <button class="btn ghost small" data-edit="${b.id}">✎</button>
+              ${['new', 'confirmed', 'arrived', 'in_progress'].includes(b.status) ? `<button class="btn ghost small" data-status="${b.id}" title="Изменить статус">≡</button><button class="btn danger small" data-cancel="${b.id}" title="Отменить">×</button>` : ''}
+            </div>
+          </td>
+        </tr>`).join('')}</tbody></table></div>`;
+    list.querySelectorAll('[data-edit]').forEach(btn => btn.addEventListener('click', () => editBookingModal(Number(btn.dataset.edit))));
+    list.querySelectorAll('[data-status]').forEach(btn => btn.addEventListener('click', () => bookingStatusModal(Number(btn.dataset.status))));
+    list.querySelectorAll('[data-cancel]').forEach(btn => btn.addEventListener('click', () => cancelAdminModal(Number(btn.dataset.cancel))));
+  };
+  el('fApply').addEventListener('click', load);
+  el('newBooking').addEventListener('click', newBookingModal);
+  await load();
+};
+
+async function newBookingModal() {
+  const pub = await loadPublic();
+  const m = openModal(`
+    <h3>Создать запись</h3>
+    <p class="modal-sub">Запись создаётся с проверкой занятости поста.</p>
+    <div class="form-grid one">
+      <label class="field">Услуга<select id="nSvc">${pub.services.map(s => `<option value="${s.id}" data-dur="${s.duration_min}">${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
+      <label class="field">Дата<input type="date" id="nDate" min="${todayStr()}"></label>
+      <label class="field">Свободное время<select id="nTime"><option value="">— выберите дату —</option></select></label>
+      <label class="field">Имя клиента<input id="nName" maxlength="80"></label>
+      <label class="field">Телефон<input id="nPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__"></label>
+      <label class="field">Авто<input id="nVehicle" maxlength="60"></label>
+      <label class="field">Комментарий<textarea id="nComment" rows="2" maxlength="500"></textarea></label>
+      <label class="checkline"><input type="checkbox" id="nBind" checked><span>Связать с кабинетом клиента, если он зарегистрирован с этим телефоном</span></label>
+    </div>
+    <p class="form-error" id="nErr"></p>
+    <div class="btn-row mt"><button class="btn primary" id="nOk">Создать</button></div>`);
+  const loadSlots = async () => {
+    const date = m.el.querySelector('#nDate').value;
+    const svcSel = m.el.querySelector('#nSvc');
+    const timeSel = m.el.querySelector('#nTime');
+    timeSel.innerHTML = `<option value="">— выберите дату и услугу —</option>`;
+    if (!date) return;
+    try {
+      const r = await api(`/api/slots?date=${date}&serviceId=${svcSel.value}`);
+      timeSel.innerHTML = r.closed ? `<option value="">${esc(r.reason || 'День закрыт')}</option>`
+        : r.slots.length ? r.slots.map(t => `<option value="${t}">${t}</option>`).join('')
+        : `<option value="">Свободных слотов нет</option>`;
+    } catch (e) { timeSel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+  };
+  m.el.querySelector('#nDate').addEventListener('change', loadSlots);
+  m.el.querySelector('#nSvc').addEventListener('change', loadSlots);
+  m.el.querySelector('#nOk').addEventListener('click', async () => {
+    try {
+      await api('/api/admin/bookings', { method: 'POST', body: {
+        serviceId: Number(m.el.querySelector('#nSvc').value),
+        date: m.el.querySelector('#nDate').value,
+        time: m.el.querySelector('#nTime').value,
+        name: m.el.querySelector('#nName').value.trim(),
+        phone: m.el.querySelector('#nPhone').value.trim(),
+        vehicle: m.el.querySelector('#nVehicle').value.trim(),
+        comment: m.el.querySelector('#nComment').value.trim(),
+        bindToClient: m.el.querySelector('#nBind').checked
+      } });
+      m.close();
+      toast('Запись создана.');
+      A.route();
+    } catch (e) { m.el.querySelector('#nErr').textContent = e.message; }
+  });
+}
+
+async function editBookingModal(id) {
+  const b = await api(`/api/admin/bookings/${id}`);
+  const pub = await loadPublic();
+  const m = openModal(`
+    <h3>Запись №${id}</h3>
+    <p class="modal-sub">Редактирование затронет журнал действий; изменение даты/времени проверяет занятость поста.</p>
+    <div class="form-grid">
+      <label class="field">Имя<input id="eName" value="${esc(b.client_name)}" maxlength="80"></label>
+      <label class="field">Телефон<input id="ePhone" value="${esc(fmtPhone(b.client_phone))}" maxlength="20"></label>
+      <label class="field">Авто<input id="eVehicle" value="${esc(b.vehicle)}" maxlength="60"></label>
+      <label class="field">Услуга<select id="eSvc">${pub.services.map(s => `<option value="${s.id}" ${s.id === b.service_id ? 'selected' : ''}>${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
+      <label class="field">Дата<input type="date" id="eDate" value="${b.date}" min="${todayStr()}"></label>
+      <label class="field">Время<input type="time" id="eTime" value="${b.start_time}" step="300"></label>
+      <label class="field" style="grid-column:1/-1">Комментарий<textarea id="eComment" rows="2" maxlength="500">${esc(b.comment)}</textarea></label>
+    </div>
+    ${b.items && b.items.length ? `<h4 class="mt">Выполненные услуги</h4>${b.items.map(i => `<div class="summary-row"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.price * i.qty)}</span></div>`).join('')}` : ''}
+    <p class="form-error" id="eErr"></p>
+    <div class="btn-row mt"><button class="btn primary" id="eOk">Сохранить</button></div>`);
+  m.el.querySelector('#eOk').addEventListener('click', async () => {
+    try {
+      await api(`/api/admin/bookings/${id}`, { method: 'PUT', body: {
+        name: m.el.querySelector('#eName').value.trim(),
+        phone: m.el.querySelector('#ePhone').value.trim(),
+        vehicle: m.el.querySelector('#eVehicle').value.trim(),
+        serviceId: Number(m.el.querySelector('#eSvc').value),
+        date: m.el.querySelector('#eDate').value,
+        time: m.el.querySelector('#eTime').value.slice(0, 5),
+        comment: m.el.querySelector('#eComment').value.trim()
+      } });
+      m.close();
+      toast('Запись обновлена.');
+      A.route();
+    } catch (e) { m.el.querySelector('#eErr').textContent = e.message; }
+  });
+}
+
+async function bookingStatusModal(id) {
+  const b = await api(`/api/admin/bookings/${id}`);
+  const targets = ['confirmed', 'arrived', 'no_show'];
+  const m = openModal(`
+    <h3>Статус записи №${id}</h3>
+    <p class="modal-sub">Сейчас: ${STATUS[b.status]?.ru || b.status}. Статус «В работе» устанавливает мастер из своей смены — это связывает заказ со сменой для расчётов.</p>
+    <label class="field">Новый статус<select id="sVal">${targets.map(t => `<option value="${t}">${STATUS[t].ru}</option>`).join('')}</select></label>
+    <label class="field mt">Причина (для неявки)<input id="sReason" maxlength="200"></label>
+    <p class="form-error" id="sErr"></p>
+    <div class="btn-row mt"><button class="btn primary" id="sOk">Изменить</button></div>`);
+  m.el.querySelector('#sOk').addEventListener('click', async () => {
+    try {
+      await api(`/api/admin/bookings/${id}/status`, { method: 'POST', body: { status: m.el.querySelector('#sVal').value, reason: m.el.querySelector('#sReason').value } });
+      m.close(); toast('Статус изменён.'); A.route();
+    } catch (e) { m.el.querySelector('#sErr').textContent = e.message; }
+  });
+}
+
+async function cancelAdminModal(id) {
+  const ok = await confirmModal('Отменить запись?', 'Интервал освобождается. Клиент может быть уведомлён (если настроен канал).', { okLabel: 'Отменить запись', danger: true });
+  if (!ok) return;
+  try {
+    await api(`/api/admin/bookings/${id}/status`, { method: 'POST', body: { status: 'cancelled_admin', reason: 'Отменена администратором' } });
+    toast('Запись отменена.');
+    A.route();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ================================ УСЛУГИ ================================ */
+A.sections.services = async box => {
+  const render = async () => {
+    const rows = await api('/api/admin/services');
+    box.innerHTML = `
+      <div class="cab-head"><h1>Услуги и цены</h1><button class="btn primary" id="addSvc">+ Добавить услугу</button></div>
+      <p class="muted small mb">Порядок услуг меняйте стрелками — он применяется на главной странице и в записи сразу после сохранения.</p>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>№</th><th>Название</th><th>Описание</th><th>Цена</th><th>Длительность</th><th>На сайте</th><th>Действия</th></tr></thead>
+        <tbody>${rows.map((s, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><b>${esc(s.name)}</b></td>
+            <td class="muted">${esc(s.description || '')}</td>
+            <td class="num">${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)}</td>
+            <td>${s.duration_min} мин</td>
+            <td>${s.active ? '<span class="tag acc">показана</span>' : '<span class="tag red">архив</span>'}</td>
+            <td><div class="btn-row">
+              <button class="btn ghost small" data-up="${s.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
+              <button class="btn ghost small" data-down="${s.id}" ${i === rows.length - 1 ? 'disabled' : ''}>↓</button>
+              <button class="btn ghost small" data-edit="${s.id}">✎</button>
+              ${s.active ? `<button class="btn danger small" data-arch="${s.id}">В архив</button>` : `<button class="btn ghost small" data-rest="${s.id}">Вернуть</button>`}
+            </div></td>
+          </tr>`).join('')}</tbody></table></div>`;
+    const svcById = Object.fromEntries(rows.map(s => [s.id, s]));
+    box.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => serviceModal(svcById[Number(b.dataset.edit)], render)));
+    box.querySelectorAll('[data-arch]').forEach(b => b.addEventListener('click', async () => {
+      if (!(await confirmModal('Убрать услугу с сайта?', 'Услуга станет неактивной: исчезнет из записи и с главной. История заказов сохранится.', { okLabel: 'В архив', danger: true }))) return;
+      const s = svcById[Number(b.dataset.arch)];
+      await api(`/api/admin/services/${s.id}`, { method: 'PUT', body: { active: false } });
+      toast('Услуга перенесена в архив.'); render();
+    }));
+    box.querySelectorAll('[data-rest]').forEach(b => b.addEventListener('click', async () => {
+      const s = svcById[Number(b.dataset.rest)];
+      await api(`/api/admin/services/${s.id}`, { method: 'PUT', body: { active: true } });
+      toast('Услуга снова на сайте.'); render();
+    }));
+    const reorder = async dir => {
+      const ids = rows.map(s => s.id);
+      const i = Number(dir === 'up' ? ids.indexOf(Number(event.target.dataset.up)) : ids.indexOf(Number(event.target.dataset.down)));
+      if (dir === 'up' && i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; }
+      if (dir === 'down' && i < ids.length - 1) { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; }
+      await api('/api/admin/services/reorder', { method: 'POST', body: { ids } });
+      render();
+    };
+    box.querySelectorAll('[data-up]').forEach(b => b.addEventListener('click', () => reorder('up')));
+    box.querySelectorAll('[data-down]').forEach(b => b.addEventListener('click', () => reorder('down')));
+    el('addSvc').addEventListener('click', () => serviceModal(null, render));
+  };
+  await render();
+};
+
+function serviceModal(svc, after) {
+  const m = openModal(`
+    <h3>${svc ? 'Редактирование услуги' : 'Новая услуга'}</h3>
+    <div class="form-grid one">
+      <label class="field">Название<input id="vName" value="${esc(svc?.name || '')}" maxlength="80"></label>
+      <label class="field">Описание<input id="vDesc" value="${esc(svc?.description || '')}" maxlength="300"></label>
+      <label class="field">Цена, ₽<input id="vPrice" type="number" min="0" step="50" value="${svc?.price ?? 500}"></label>
+      <label class="field">Длительность, мин<input id="vDur" type="number" min="5" max="600" step="5" value="${svc?.duration_min ?? 30}"></label>
+      <label class="field">Пометка цены<select id="vPrefix"><option value="exact" ${svc?.price_prefix !== 'from' ? 'selected' : ''}>Точная цена</option><option value="from" ${svc?.price_prefix === 'from' ? 'selected' : ''}>«От …»</option></select></label>
+    </div>
+    <p class="form-error" id="vErr"></p>
+    <div class="btn-row mt"><button class="btn primary" id="vOk">${svc ? 'Сохранить' : 'Добавить'}</button></div>`);
+  m.el.querySelector('#vOk').addEventListener('click', async () => {
+    const body = {
+      name: m.el.querySelector('#vName').value.trim(),
+      description: m.el.querySelector('#vDesc').value.trim(),
+      price: Number(m.el.querySelector('#vPrice').value),
+      duration_min: Number(m.el.querySelector('#vDur').value),
+      price_prefix: m.el.querySelector('#vPrefix').value
+    };
+    try {
+      if (svc) await api(`/api/admin/services/${svc.id}`, { method: 'PUT', body });
+      else await api('/api/admin/services', { method: 'POST', body });
+      m.close(); toast('Услуги обновлены — изменения уже на сайте.'); after();
+    } catch (e) { m.el.querySelector('#vErr').textContent = e.message; }
+  });
+}
+
+/* ================================ КЛИЕНТЫ ================================ */
+A.sections.clients = async box => {
+  const render = async (q = '') => {
+    const rows = await api('/api/admin/clients' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+    box.innerHTML = `
+      <div class="cab-head"><h1>Клиенты</h1><div class="filters"><label class="field">Поиск<input id="cQ" placeholder="Имя или телефон" value="${esc(q)}"></label><button class="btn ghost" id="cFind">Найти</button></div></div>
+      ${rows.length ? `<div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Имя</th><th>Телефон</th><th>Регистрация</th><th>Визитов</th><th>Потрачено</th><th>Последний визит</th><th></th></tr></thead>
+        <tbody>${rows.map(c => `
+          <tr>
+            <td><b>${esc(c.name)}</b>${c.is_active ? '' : ' <span class="tag red">заблокирован</span>'}</td>
+            <td>${fmtPhone(c.phone)}</td>
+            <td>${fmtDate(c.created_at.slice(0, 10))}</td>
+            <td>${c.visits}</td>
+            <td class="num">${money(c.spent)}</td>
+            <td>${c.last_visit ? fmtDate(c.last_visit) : '—'}</td>
+            <td><div class="btn-row"><button class="btn ghost small" data-open="${c.id}">Профиль</button><button class="btn ghost small" data-edit="${c.id}" data-name="${esc(c.name)}" data-phone="${esc(c.phone)}">✎</button></div></td>
+          </tr>`).join('')}</tbody></table></div>` : `<div class="empty">Клиентов не найдено.</div>`}`;
+    el('cFind').addEventListener('click', () => render(el('cQ').value.trim()));
+    el('cQ').addEventListener('keydown', e => { if (e.key === 'Enter') render(el('cQ').value.trim()); });
+    box.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => clientModal(Number(b.dataset.open))));
+    box.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
+      const id = Number(b.dataset.edit);
+      const m = openModal(`
+        <h3>Клиент</h3>
+        <div class="form-grid one">
+          <label class="field">Имя<input id="cuName" value="${esc(b.dataset.name)}" maxlength="80"></label>
+          <label class="field">Телефон<input id="cuPhone" value="${esc(b.dataset.phone)}" maxlength="20"></label>
+        </div>
+        <p class="form-error" id="cuErr"></p>
+        <div class="btn-row mt"><button class="btn primary" id="cuOk">Сохранить</button></div>`);
+      m.el.querySelector('#cuOk').addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/clients/${id}`, { method: 'PUT', body: { name: m.el.querySelector('#cuName').value.trim(), phone: m.el.querySelector('#cuPhone').value.trim() } });
+          m.close(); toast('Данные клиента обновлены.'); render();
+        } catch (e) { m.el.querySelector('#cuErr').textContent = e.message; }
+      });
+    }));
+  };
+  await render();
+};
+
+async function clientModal(id) {
+  const c = await api(`/api/admin/clients/${id}`);
+  openModal(`
+    <h3>${esc(c.name)}</h3>
+    <p class="modal-sub">${fmtPhone(c.phone)} · регистрация ${fmtDate(c.created_at.slice(0, 10))}</p>
+    ${c.bookings.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Дата</th><th>Услуга</th><th>Цена</th><th>Источник</th><th>Статус</th></tr></thead>
+      <tbody>${c.bookings.map(b => `<tr><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.service_name)}</td><td class="num">${money(b.price)}</td><td><span class="tag ${b.source === 'admin' ? 'acc' : ''}">${b.source === 'admin' ? 'админ' : 'сайт'}</span></td><td>${statusBadge(b.status)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted">Записей нет.</p>'}`, { wide: true });
+}
+
+/* ================================ РАСПИСАНИЕ ================================ */
+A.sections.schedule = async box => {
+  const render = async () => {
+    const s = await api('/api/admin/schedule');
+    box.innerHTML = `
+      <div class="cab-head"><h1>Расписание</h1></div>
+      <div class="panel mb">
+        <div class="eyebrow">Рабочие часы (ежедневно)</div>
+        <div class="filters">
+          <label class="field">Начало<input type="time" id="wStart" value="${s.work_start}"></label>
+          <label class="field">Окончание<input type="time" id="wEnd" value="${s.work_end}"></label>
+          <button class="btn primary" id="wSave">Сохранить</button>
+        </div>
+        <p class="muted small">Изменение не удаляет существующие записи: при конфликте система покажет список затронутых записей.</p>
+        <div id="wWarn"></div>
+      </div>
+      <div class="panel mb">
+        <div class="eyebrow">Исключения: закрытые дни, перерывы, особые часы</div>
+        <div class="filters">
+          <label class="field">Дата<input type="date" id="xDate" min="${todayStr()}"></label>
+          <label class="field">Тип<select id="xKind"><option value="closed">Закрыть день</option><option value="break">Перерыв</option><option value="custom">Особые часы</option></select></label>
+          <label class="field">С<input type="time" id="xStart"></label>
+          <label class="field">До<input type="time" id="xEnd"></label>
+          <label class="field">Заметка<input id="xNote" maxlength="200" placeholder="Праздник, обед…"></label>
+          <button class="btn primary" id="xAdd">Добавить</button>
+        </div>
+        <div id="xWarn"></div>
+        ${s.exceptions.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Дата</th><th>Тип</th><th>Время</th><th>Заметка</th><th></th></tr></thead><tbody>
+          ${s.exceptions.map(x => `<tr>
+            <td>${fmtDate(x.date)}</td>
+            <td>${x.kind === 'closed' ? '<span class="tag red">Закрыт день</span>' : x.kind === 'break' ? '<span class="tag">Перерыв</span>' : '<span class="tag acc">Особые часы</span>'}</td>
+            <td>${x.start_time ? x.start_time + '–' + x.end_time : 'весь день'}</td>
+            <td class="muted">${esc(x.note || '')}</td>
+            <td><button class="btn danger small" data-del="${x.id}">Удалить</button></td>
+          </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Исключений нет — работает стандартный график.</p>'}
+      </div>
+      <div class="panel">
+        <div class="eyebrow">Занятость поста на сегодня</div>
+        <div id="dayView"><div class="loading-block"><div class="spinner"></div></div></div>
+      </div>`;
+    el('wSave').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/admin/schedule', { method: 'PUT', body: { work_start: el('wStart').value.slice(0, 5), work_end: el('wEnd').value.slice(0, 5) } });
+        el('wWarn').innerHTML = r.warnings.length
+          ? `<div class="empty" style="border-color:var(--danger)"><b style="color:var(--danger)">${esc(r.message)}</b><br>${r.warnings.map(w => `№${w.id} · ${esc(w.client_name)} · ${fmtDate(w.date)} ${w.start_time}–${w.end_time} (${w.status_ru})`).join('<br>')}</div>`
+          : `<p class="small" style="color:var(--accent)">${esc(r.message)}</p>`;
+        toast(r.message);
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    el('xAdd').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/admin/schedule/exceptions', { method: 'POST', body: {
+          date: el('xDate').value, kind: el('xKind').value,
+          start_time: el('xStart').value.slice(0, 5), end_time: el('xEnd').value.slice(0, 5), note: el('xNote').value.trim()
+        } });
+        el('xWarn').innerHTML = r.conflicts.length
+          ? `<div class="empty" style="border-color:var(--danger)"><b style="color:var(--danger)">${esc(r.message)}</b><br>${r.conflicts.map(w => `№${w.id} · ${esc(w.client_name)} · ${w.start_time}`).join('<br>')}</div>`
+          : `<p class="small" style="color:var(--accent)">${esc(r.message)}</p>`;
+        toast(r.message);
+        render();
+      } catch (e) { el('xWarn').innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+    });
+    box.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      if (!(await confirmModal('Удалить исключение?', 'День снова станет доступным для записи.', { okLabel: 'Удалить', danger: true }))) return;
+      await api(`/api/admin/schedule/exceptions/${b.dataset.del}`, { method: 'DELETE' });
+      toast('Исключение удалено.'); render();
+    }));
+    // визуальная сетка дня
+    const w = await api(`/api/slots?date=${todayStr()}&serviceId=${(await loadPublic()).services[0]?.id || 1}`);
+    el('dayView').innerHTML = w.closed
+      ? `<div class="empty">Сегодня день закрыт: ${esc(w.reason || '')}</div>`
+      : w.slots.length
+        ? `<div class="slot-grid">${w.slots.map(t => `<span class="slot" style="cursor:default">${t}</span>`).join('')}</div>`
+        : `<div class="empty">На сегодня свободных слотов нет.</div>`;
+  };
+  await render();
+};

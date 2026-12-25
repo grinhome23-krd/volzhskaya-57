@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кабинет мастера — ВОЛЖСКАЯ 57</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#101211">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="container top-inner">
+    <a class="brand" href="/">
+      <span class="mark">57</span>
+      <span>ВОЛЖСКАЯ <b>57</b><small>КАБИНЕТ МАСТЕРА</small></span>
+    </a>
+    <span class="top-spacer"></span>
+    <span class="who" id="whoBox" hidden><b id="whoName"></b></span>
+    <button class="btn ghost small hidden" id="logoutBtn">Выйти</button>
+    <button class="burger" id="burger" aria-label="Меню" aria-expanded="false">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <nav class="main-nav" id="mainNav">
+      <a href="/">На сайт</a>
+      <a href="/booking.html">Запись</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Вход -->
+  <section id="authSection" class="container">
+    <div class="auth-box">
+      <div class="panel">
+        <h2 class="panel-title">Вход для мастеров</h2>
+        <form id="loginForm" class="form-grid one">
+          <label class="field">Телефон<input id="loginPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+          <label class="field">Пароль<input id="loginPassword" type="password" maxlength="100" autocomplete="current-password"></label>
+          <p class="form-error" id="loginErr"></p>
+          <button class="btn primary w100">Войти</button>
+          <p class="muted small">Учётную запись и настройки (процент, фиксированный платёж) задаёт администратор.</p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Рабочая панель -->
+  <section id="cabSection" class="container hidden" style="padding-top:28px;padding-bottom:60px">
+    <div class="cab-head">
+      <div>
+        <div class="eyebrow">Рабочая панель</div>
+        <h1 id="masterName"></h1>
+        <p class="muted small" id="masterFinance"></p>
+      </div>
+      <div class="btn-row" id="shiftBtnBox"></div>
+    </div>
+
+    <div class="cab-grid" id="topCards"></div>
+
+    <div class="cab-grid" style="grid-template-columns:1.2fr .8fr" id="finGrid">
+      <div class="panel">
+        <div class="eyebrow">Финансы смены · расшифровка</div>
+        <div class="money-lines" id="moneyLines"></div>
+      </div>
+      <div class="panel">
+        <div class="eyebrow">Действия</div>
+        <div class="btn-row mt" id="actionBtns"></div>
+        <hr class="divider">
+        <p class="muted small">Незавершённые заказы не попадают в сумму выполненных работ и блокируют закрытие смены.</p>
+      </div>
+    </div>
+
+    <div class="section-head" style="margin-top:26px;margin-bottom:14px">
+      <div><div class="eyebrow">Работа</div><h2 style="font-size:22px">Заказы</h2></div>
+    </div>
+    <div id="ordersList"></div>
+
+    <div class="section-head" style="margin-top:30px;margin-bottom:14px">
+      <div><div class="eyebrow">История</div><h2 style="font-size:22px">Закрытые смены</h2></div>
+    </div>
+    <div id="shiftHistory"></div>
+  </section>
+</main>
+
+<script src="/js/common.js"></script>
+<script src="/js/master.js"></script>
+</body>
+</html>

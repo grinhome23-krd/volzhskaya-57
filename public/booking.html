@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Онлайн-запись — ВОЛЖСКАЯ 57</title>
-<meta name="description" content="Онлайн-запись на шиномонтаж в Краснодаре: выберите услугу, автомобиль и удобное время. Волжская, 57.">
-<meta name="theme-color" content="#0d0f0e">
+<meta name="description" content="Онлайн-запись на шиномонтаж в Краснодаре: выберите услугу и удобное время. Волжская, 57, ежедневно 09:00–21:00.">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#101211">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -19,10 +19,8 @@
       <span>ВОЛЖСКАЯ <b>57</b><small>ШИНОМОНТАЖ · КРАСНОДАР</small></span>
     </a>
     <span class="top-spacer"></span>
-    <a class="phone-link" id="headerPhone" href="/" hidden>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-      <span id="headerPhoneText"></span>
-    </a>
+    <a class="phone-link phone-tel" href="#"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="phone-num"></span></a>
+    <a class="btn ghost small" href="/client.html">Кабинет клиента</a>
   </div>
 </header>
 
@@ -30,114 +28,104 @@
   <section class="booking-hero">
     <a class="back-link" href="/">← На главную</a>
     <h1 class="booking-title">Онлайн-запись</h1>
-    <p class="booking-sub">Выберите услугу, автомобиль и удобное время — это займёт пару минут.</p>
-
+    <p class="booking-sub">Выберите услугу, дату и время — это займёт пару минут. Один пост работает на вас.</p>
     <div class="steps" id="steps">
       <div class="step active" data-step="1"><span class="dot">1</span><span>Услуга</span></div>
-      <div class="step" data-step="2"><span class="dot">2</span><span>Автомобиль</span></div>
-      <div class="step" data-step="3"><span class="dot">3</span><span>Дата и время</span></div>
-      <div class="step" data-step="4"><span class="dot">4</span><span>Контакты</span></div>
-      <div class="step" data-step="5"><span class="dot">5</span><span>Подтверждение</span></div>
+      <div class="step" data-step="2"><span class="dot">2</span><span>Дата и время</span></div>
+      <div class="step" data-step="3"><span class="dot">3</span><span>Контакты</span></div>
+      <div class="step" data-step="4"><span class="dot">4</span><span>Подтверждение</span></div>
     </div>
   </section>
 
-  <form id="wizardForm" class="wizard-grid" novalidate>
-    <div id="wizardPanels">
+  <div class="wizard-grid" id="wizardGrid">
 
+    <div id="wizardPanels">
       <!-- Шаг 1: услуга -->
       <div class="panel step-panel" data-panel="1">
-        <h2 class="panel-title">Выберите услугу</h2>
-        <div class="svc-cards" id="svcCards"></div>
+        <h2 class="panel-title">1. Выберите услугу</h2>
+        <div class="svc-pick" id="svcPick"><div class="loading-block w100"><div class="spinner"></div></div></div>
         <p class="form-error" id="err1"></p>
+        <div class="btn-row mt"><button class="btn primary" id="next1" disabled>Далее →</button></div>
       </div>
 
-      <!-- Шаг 2: автомобиль -->
+      <!-- Шаг 2: дата и время -->
       <div class="panel step-panel hidden" data-panel="2">
-        <h2 class="panel-title">Ваш автомобиль</h2>
-        <label class="field">Марка и модель<input name="vehicle" placeholder="Например, Kia Rio" maxlength="60" autocomplete="off"></label>
-        <p class="muted note-gap">Диаметр дисков — чтобы мы подготовили нужный инструмент:</p>
-        <div class="chip-row" id="diaChips" role="group" aria-label="Диаметр дисков">
-          <button type="button" class="chip" data-dia="R13">R13</button>
-          <button type="button" class="chip" data-dia="R14">R14</button>
-          <button type="button" class="chip" data-dia="R15">R15</button>
-          <button type="button" class="chip" data-dia="R16">R16</button>
-          <button type="button" class="chip" data-dia="R17">R17</button>
-          <button type="button" class="chip" data-dia="R18">R18</button>
-          <button type="button" class="chip" data-dia="R18+">R18+</button>
-          <button type="button" class="chip" data-dia="">Не знаю</button>
-        </div>
+        <h2 class="panel-title">2. Дата и время</h2>
+        <p class="muted small">Услуга «<b id="svcName2"></b>» занимает <span id="svcDur2"></span> мин — интервал резервируется целиком.</p>
+        <div class="date-quick" id="dateChips"></div>
+        <div class="slot-grid" id="slotGrid"><div class="loading-block w100"><div class="spinner"></div></div></div>
         <p class="form-error" id="err2"></p>
+        <div class="btn-row mt">
+          <button class="btn ghost" id="back2">← Назад</button>
+          <button class="btn primary" id="next2" disabled>Далее →</button>
+        </div>
       </div>
 
-      <!-- Шаг 3: дата и время -->
+      <!-- Шаг 3: контакты -->
       <div class="panel step-panel hidden" data-panel="3">
-        <h2 class="panel-title">Дата и время</h2>
-        <div class="quick-dates" id="quickDates"></div>
-        <label class="field mt-label">Или выберите дату вручную<input type="date" name="date" id="dateInput" required></label>
-        <div class="time-grid" id="timeGrid">
-          <span class="muted">Сначала выберите услугу и дату</span>
+        <h2 class="panel-title">3. Ваши контакты</h2>
+        <div class="form-grid one">
+          <label class="field">Имя<input id="cName" maxlength="80" placeholder="Как к вам обращаться" autocomplete="name"></label>
+          <label class="field">Телефон<input id="cPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+          <label class="field">Автомобиль (необязательно)<input id="cVehicle" maxlength="60" placeholder="Например, Kia Rio"></label>
+          <label class="field">Комментарий (необязательно)<textarea id="cComment" rows="2" maxlength="500" placeholder="Размер дисков, особенности…"></textarea></label>
         </div>
         <p class="form-error" id="err3"></p>
-      </div>
-
-      <!-- Шаг 4: контакты -->
-      <div class="panel step-panel hidden" data-panel="4">
-        <h2 class="panel-title">Ваши контакты</h2>
-        <div class="field-row">
-          <label class="field">Ваше имя<input name="customerName" required maxlength="80" placeholder="Как к вам обращаться" autocomplete="name"></label>
-          <label class="field">Телефон<input name="phone" id="phoneInput" required inputmode="tel" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+        <div class="btn-row mt">
+          <button class="btn ghost" id="back3">← Назад</button>
+          <button class="btn primary" id="next3">Далее →</button>
         </div>
-        <label class="field" mt-label>Комментарий<textarea name="comment" rows="3" maxlength="500" placeholder="Например: комплект колёс в багажнике, болты секретные (необязательно)"></textarea></label>
+      </div>
+
+      <!-- Шаг 4: подтверждение -->
+      <div class="panel step-panel hidden" data-panel="4">
+        <h2 class="panel-title">4. Проверьте запись</h2>
+        <div class="summary-card" id="confirmCard"></div>
         <p class="form-error" id="err4"></p>
-      </div>
-
-      <!-- Шаг 5: подтверждение -->
-      <div class="panel step-panel hidden" data-panel="5">
-        <h2 class="panel-title">Проверьте заявку</h2>
-        <div class="summary static" id="finalSummary"></div>
-        <p class="muted fineprint">Нажимая «Подтвердить запись», вы соглашаетесь, что мы свяжемся с вами для подтверждения визита.</p>
-        <p class="form-error" id="err5"></p>
-      </div>
-
-      <div class="wizard-actions" id="wizardActions">
-        <button type="button" class="btn ghost" id="btnBack" disabled>← Назад</button>
-        <button type="button" class="btn primary" id="btnNext">Далее →</button>
+        <div class="btn-row mt">
+          <button class="btn ghost" id="back4">← Назад</button>
+          <button class="btn primary" id="confirmBtn">Подтвердить запись</button>
+        </div>
       </div>
     </div>
 
-    <aside class="summary panel" id="sideSummary">
-      <h2 class="panel-title">Итого</h2>
-      <div class="row"><span>Услуга</span><b id="sumService">—</b></div>
-      <div class="row"><span>Автомобиль</span><b id="sumVehicle">—</b></div>
-      <div class="row"><span>Дата</span><b id="sumDate">—</b></div>
-      <div class="row"><span>Время</span><b id="sumTime">—</b></div>
-      <div class="row"><span>Длительность</span><b id="sumDuration">—</b></div>
-      <div class="total"><span>Стоимость</span><b id="sumPrice">—</b></div>
-      <p class="summary-note">Оплата на месте после выполнения работ. Отправка заявки бесплатна.</p>
+    <!-- Боковая сводка -->
+    <aside class="panel summary-card" id="summaryCard">
+      <div class="eyebrow">Ваша запись</div>
+      <div id="summaryRows">
+        <div class="summary-row"><span>Услуга</span><span id="sumSvc">—</span></div>
+        <div class="summary-row"><span>Дата и время</span><span id="sumTime">—</span></div>
+        <div class="summary-row"><span>Длительность</span><span id="sumDur">—</span></div>
+        <div class="summary-row total"><span>Стоимость</span><span id="sumPrice">—</span></div>
+      </div>
+      <div class="pay-note">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        <span id="payNote">Оплата на месте после выполнения работ — наличными.</span>
+      </div>
     </aside>
-  </form>
+  </div>
 
-  <div class="success-box panel hidden mt-block" id="successBox">
-    <div class="ok-ic">
-      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+  <!-- Успех -->
+  <div class="panel success-card hidden" id="successCard">
+    <div class="ok-icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
+    <h2>Вы записаны!</h2>
+    <p class="muted" id="successMsg"></p>
+    <div class="panel success-details" id="successDetails"></div>
+    <div class="btn-row mt" style="justify-content:center">
+      <a class="btn primary" href="/client.html">Создать кабинет и управлять записью</a>
+      <a class="btn ghost" href="/">На главную</a>
     </div>
-    <h2>Заявка принята!</h2>
-    <p id="successText">Мы свяжемся с вами для подтверждения визита. Номер заявки: <b id="successId"></b></p>
-    <a class="btn primary" href="/">Вернуться на главную</a>
   </div>
 </main>
 
 <footer>
   <div class="container foot">
     <div>© <span id="year"></span> ВОЛЖСКАЯ 57 · Шиномонтаж, Краснодар</div>
-    <div class="foot-nav">
-      <a href="/">Главная</a>
-      <a href="/#services">Услуги</a>
-      <a href="/admin.html">Администрирование</a>
-    </div>
+    <div class="foot-nav"><a href="/">Главная</a><a href="/client.html">Кабинет клиента</a></div>
   </div>
 </footer>
 
-<script src="/booking.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/booking.js"></script>
 </body>
 </html>

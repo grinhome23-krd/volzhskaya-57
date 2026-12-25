@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кабинет клиента — ВОЛЖСКАЯ 57</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#101211">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="container top-inner">
+    <a class="brand" href="/">
+      <span class="mark">57</span>
+      <span>ВОЛЖСКАЯ <b>57</b><small>КАБИНЕТ КЛИЕНТА</small></span>
+    </a>
+    <span class="top-spacer"></span>
+    <span class="who" id="whoBox" hidden>Вы вошли как <b id="whoName"></b></span>
+    <button class="btn ghost small hidden" id="logoutBtn">Выйти</button>
+    <a class="btn primary small" href="/booking.html">Записаться</a>
+    <button class="burger" id="burger" aria-label="Меню" aria-expanded="false">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <nav class="main-nav" id="mainNav">
+      <a href="/">Главная</a>
+      <a href="/booking.html">Запись онлайн</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- Вход / регистрация -->
+  <section id="authSection" class="container">
+    <div class="auth-box">
+      <div class="tab-switch">
+        <button id="tabLogin" class="active">Вход</button>
+        <button id="tabRegister">Регистрация</button>
+      </div>
+      <div class="panel">
+        <form id="loginForm" class="form-grid one">
+          <h2 class="panel-title">Вход в кабинет</h2>
+          <label class="field">Телефон<input id="loginPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+          <label class="field">Пароль<input id="loginPassword" type="password" maxlength="100" autocomplete="current-password"></label>
+          <p class="form-error" id="loginErr"></p>
+          <button class="btn primary w100">Войти</button>
+          <p class="muted small">Идентификатор — номер телефона. SMS-подтверждение подключается при наличии провайдера; сейчас вход выполняется по паролю.</p>
+        </form>
+        <form id="regForm" class="form-grid one hidden">
+          <h2 class="panel-title">Регистрация</h2>
+          <label class="field">Имя<input id="regName" maxlength="80" placeholder="Как к вам обращаться" autocomplete="name"></label>
+          <label class="field">Телефон<input id="regPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+          <label class="field">Пароль (от 6 символов)<input id="regPassword" type="password" maxlength="100" autocomplete="new-password"></label>
+          <p class="form-error" id="regErr"></p>
+          <button class="btn primary w100">Создать кабинет</button>
+          <p class="muted small">Кабинет позволяет просматривать, переносить и отменять записи, видеть историю посещений.</p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Кабинет -->
+  <section id="cabSection" class="container hidden" style="padding-top:28px;padding-bottom:60px">
+    <div class="cab-head">
+      <div>
+        <div class="eyebrow">Личный кабинет</div>
+        <h1 id="helloName"></h1>
+        <p class="muted small" id="helloPhone"></p>
+      </div>
+      <div class="who"><span id="visitsInfo"></span></div>
+    </div>
+
+    <!-- Ближайшая запись -->
+    <div id="nearestBox"></div>
+
+    <div class="section-head" style="margin-top:26px;margin-bottom:14px">
+      <div><div class="eyebrow">Управление</div><h2 style="font-size:22px">Мои записи</h2></div>
+      <a class="btn primary small" href="/booking.html">+ Новая запись</a>
+    </div>
+    <div id="upcomingList"></div>
+
+    <div class="section-head" style="margin-top:30px;margin-bottom:14px">
+      <div><div class="eyebrow">История</div><h2 style="font-size:22px">Завершённые посещения</h2></div>
+    </div>
+    <div id="historyList"></div>
+  </section>
+</main>
+
+<footer>
+  <div class="container foot">
+    <div>© <span id="year"></span> ВОЛЖСКАЯ 57 · Шиномонтаж, Краснодар</div>
+    <div class="foot-nav"><a href="/">Главная</a><a href="/booking.html">Запись</a></div>
+  </div>
+</footer>
+
+<script src="/js/common.js"></script>
+<script src="/js/client.js"></script>
+</body>
+</html>

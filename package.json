@@ -1,19 +1,22 @@
 {
   "name": "volzhskaya-57",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Сайт и система онлайн-записи шиномонтажа ВОЛЖСКАЯ 57 (Краснодар)",
+  "description": "Сайт и система управления шиномонтажом ВОЛЖСКАЯ 57 (Краснодар): онлайн-запись, кабинет клиента, кабинет мастера, админ-панель",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node tests/smoke.mjs",
+    "create-admin": "node scripts/create-admin.js",
+    "backup": "node scripts/backup.js",
+    "demo-data": "node scripts/demo-data.js"
   },
   "engines": { "node": ">=20" },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
     "express": "^4.21.2",
-    "express-session": "^1.18.1",
-    "helmet": "^8.1.0"
+    "helmet": "^8.1.0",
+    "nodemailer": "^6.9.16"
   }
 }
