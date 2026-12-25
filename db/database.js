@@ -265,6 +265,95 @@ const MIGRATIONS = [
         for (const { key, value } of legacySettings) if (mapKeys[key]) upd.run(mapKeys[key], value);
       }
     }
+  },
+  {
+    // v2: график мастеров (смены, в том числе гибкие) + расширение источников заказа
+    // (телефон/лично — заказ создаёт мастер). Пересоздание bookings меняет CHECK(source),
+    // чего SQLite не умеет через ALTER — данные переносятся полностью.
+    v: 2,
+    pre() { db.pragma('foreign_keys = OFF'); },
+    post() { db.pragma('foreign_keys = ON'); },
+    fn() {
+      db.exec(`
+      CREATE TABLE master_schedule (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        master_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        start_time TEXT,
+        end_time TEXT,
+        is_day_off INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(master_id, date)
+      );
+      CREATE INDEX idx_mschedule_date ON master_schedule(date);
+      CREATE INDEX idx_mschedule_master ON master_schedule(master_id);
+      `);
+      db.exec(`
+      CREATE TABLE bookings_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        client_name TEXT NOT NULL,
+        client_phone TEXT NOT NULL,
+        vehicle TEXT NOT NULL DEFAULT '',
+        service_id INTEGER NOT NULL REFERENCES services(id),
+        date TEXT NOT NULL,
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        duration_min INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','confirmed','arrived','in_progress','done','cancelled_client','cancelled_admin','no_show')),
+        comment TEXT NOT NULL DEFAULT '',
+        price INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'site' CHECK (source IN ('site','admin','phone','walkin')),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        shift_id INTEGER REFERENCES shifts(id) ON DELETE SET NULL,
+        master_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        master_schedule_id INTEGER REFERENCES master_schedule(id) ON DELETE SET NULL,
+        cancel_reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO bookings_v2(id,user_id,client_name,client_phone,vehicle,service_id,date,start_time,end_time,
+        duration_min,status,comment,price,source,created_by,shift_id,master_id,cancel_reason,created_at,updated_at)
+        SELECT id,user_id,client_name,client_phone,vehicle,service_id,date,start_time,end_time,
+        duration_min,status,comment,price,source,created_by,shift_id,master_id,cancel_reason,created_at,updated_at FROM bookings;
+      DROP TABLE bookings;
+      ALTER TABLE bookings_v2 RENAME TO bookings;
+      CREATE INDEX idx_bookings_date ON bookings(date);
+      CREATE INDEX idx_bookings_shift ON bookings(shift_id);
+      CREATE INDEX idx_bookings_user ON bookings(user_id);
+      CREATE INDEX idx_bookings_master ON bookings(master_id);
+      CREATE INDEX idx_bookings_mschedule ON bookings(master_schedule_id);
+      `);
+    }
+  },
+  {
+    // v3: вход по SMS-коду и через российские сервисы (OAuth: VK ID / Yandex ID / Госуслуги),
+    // привязка мессенджера MAX — уведомления клиенту уходят в MAX, а если клиент
+    // MAX не привязал — по SMS на его номер.
+    v: 3,
+    fn() {
+      db.exec(`
+      ALTER TABLE users ADD COLUMN oauth_provider TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN oauth_id TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN max_user_id TEXT NOT NULL DEFAULT '';
+      CREATE UNIQUE INDEX idx_users_oauth ON users(oauth_provider, oauth_id) WHERE oauth_provider != '';
+      ALTER TABLE notifications ADD COLUMN target_user_id INTEGER;
+      ALTER TABLE notifications ADD COLUMN target_phone TEXT NOT NULL DEFAULT '';
+      CREATE TABLE auth_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        phone TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'login',
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX idx_auth_codes_phone ON auth_codes(phone, purpose);
+      `);
+    }
   }
 ];
 
@@ -272,8 +361,10 @@ function migrate() {
   const current = db.pragma('user_version', { simple: true });
   for (const m of MIGRATIONS) {
     if (m.v > current) {
+      if (m.pre) m.pre(); // готовящиеся pragma (вне транзакции, например foreign_keys OFF)
       const run = db.transaction(() => { m.fn(); db.pragma(`user_version = ${m.v}`); });
       run();
+      if (m.post) m.post();
       console.log(`Миграция БД применена: v${m.v}`);
     }
   }

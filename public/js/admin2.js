@@ -47,6 +47,7 @@ function addMasterModal() {
     <p class="muted small mt">Процент и платёж записываются в историю с датой начала действия «сегодня» — историю можно менять позже.</p>
     <p class="form-error" id="mErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="mOk">Создать</button></div>`);
+  initPhoneMask(m.el.querySelector('#mPhone'));
   m.el.querySelector('#mOk').addEventListener('click', async () => {
     try {
       await api('/api/admin/masters', { method: 'POST', body: {
@@ -115,11 +116,12 @@ function masterEditModal(d, after) {
     <h3>Мастер — ${esc(d.name)}</h3>
     <div class="form-grid one">
       <label class="field">Имя<input id="meName" value="${esc(d.name)}" maxlength="80"></label>
-      <label class="field">Телефон<input id="mePhone" value="${esc(d.phone)}" maxlength="20"></label>
+      <label class="field">Телефон<input id="mePhone" value="${esc(fmtPhone(d.phone))}" inputmode="tel" maxlength="20"></label>
       <label class="checkline"><input type="checkbox" id="meActive" ${d.active === '1' || d.active === 1 || d.active === true ? 'checked' : ''}><span>Учётная запись активна (снятие блокирует вход и все сессии)</span></label>
     </div>
     <p class="form-error" id="meErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="meOk">Сохранить</button></div>`);
+  initPhoneMask(m.el.querySelector('#mePhone'));
   m.el.querySelector('#meOk').addEventListener('click', async () => {
     try {
       await api(`/api/admin/masters/${d.edit}`, { method: 'PUT', body: {
@@ -328,14 +330,19 @@ A.sections.payment = async box => {
 A.sections.notify = async box => {
   const render = async () => {
     const d = await api('/api/admin/notifications');
+    const webhookUrl = d.settings.notify_max_webhook_secret
+      ? `${location.origin}/api/integrations/max/${d.settings.notify_max_webhook_secret}/webhook` : '';
     box.innerHTML = `
       <div class="cab-head"><h1>Уведомления</h1>
         <div class="btn-row">
           <button class="btn ghost" id="nfTestEmail">Тест Email</button>
           <button class="btn ghost" id="nfTestTg">Тест Telegram</button>
+          <button class="btn ghost" id="nfTestSms">Тест SMS</button>
+          <button class="btn ghost" id="nfTestMax">Тест MAX</button>
           <button class="btn primary" id="nfDrain">Отправить очередь</button>
         </div>
       </div>
+      <p class="muted small mb">Канал «авто» для клиента выбирает доставку сам: <b>MAX</b>, если клиент привязал мессенджер, иначе <b>SMS</b> на его номер. Пока провайдер не настроен, отправка честно помечается «нет провайдера».</p>
       <div class="cab-grid">
         <div class="kpi"><div class="kpi-label">Канал Email (SMTP)</div>
           <div class="kpi-value" style="font-size:18px">${d.channels.email.configured ? 'настроен' : 'не настроен'}</div>
@@ -358,6 +365,31 @@ A.sections.notify = async box => {
             <label class="field">ID чата<input id="nfTgChat" value="${esc(d.settings.notify_telegram_chat || '')}" placeholder="-100123456789"></label>
           </div>
         </div>
+        <div class="kpi"><div class="kpi-label">Канал SMS (SMS.ru / SMSC.ru) — коды входа и уведомления</div>
+          <div class="kpi-value" style="font-size:18px">${d.channels.sms.configured ? 'настроен' : 'не настроен'}</div>
+          <div class="form-grid one mt">
+            <label class="checkline"><input type="checkbox" id="nfSmsEn" ${d.settings.notify_sms_enabled === '1' ? 'checked' : ''}><span>Включить канал</span></label>
+            <label class="field">Провайдер<select id="nfSmsProvider">
+              <option value="smsru" ${d.settings.notify_sms_provider !== 'smsc' ? 'selected' : ''}>SMS.ru</option>
+              <option value="smsc" ${d.settings.notify_sms_provider === 'smsc' ? 'selected' : ''}>SMSC.ru</option>
+            </select></label>
+            <label class="field">API-ключ<input id="nfSmsKey" type="password" value="" placeholder="оставьте пустым, чтобы не менять"></label>
+            <label class="field">Логин (SMSC)<input id="nfSmsLogin" value="${esc(d.settings.notify_sms_login || '')}"></label>
+            <label class="field">Отправитель (подпись)<input id="nfSmsSender" value="${esc(d.settings.notify_sms_sender || '')}" placeholder="VOLZH57"></label>
+            <label class="field">Телефон для теста<input id="nfSmsTestPhone" inputmode="tel" maxlength="20" value="${esc(d.settings.notify_sms_test_phone || '')}"></label>
+          </div>
+        </div>
+        <div class="kpi"><div class="kpi-label">Канал MAX (мессенджер, Bot API)</div>
+          <div class="kpi-value" style="font-size:18px">${d.channels.max.configured ? 'настроен' : 'не настроен'}</div>
+          <div class="form-grid one mt">
+            <label class="checkline"><input type="checkbox" id="nfMaxEn" ${d.settings.notify_max_enabled === '1' ? 'checked' : ''}><span>Включить канал</span></label>
+            <label class="field">Токен бота MAX<input id="nfMaxToken" type="password" value="" placeholder="оставьте пустым, чтобы не менять"></label>
+            <label class="field">Ссылка на бота<input id="nfMaxBotLink" value="${esc(d.settings.notify_max_bot_link || '')}" placeholder="https://max.ru/ваш-бот"></label>
+            <label class="field">ID пользователя MAX для теста<input id="nfMaxTestUser" value="${esc(d.settings.notify_max_test_user_id || '')}"></label>
+          </div>
+          <p class="muted small" style="margin-top:8px">Вебхук бота (укажите его в настройках бота MAX):</p>
+          <div class="report-box" style="word-break:break-all;font-size:12px">${webhookUrl ? esc(webhookUrl) : 'Секрет появится после первого сохранения настроек.'}</div>
+        </div>
       </div>
       <div class="btn-row mb"><button class="btn primary" id="nfSave">Сохранить настройки каналов</button></div>
       <div id="nfMsg"></div>
@@ -372,6 +404,7 @@ A.sections.notify = async box => {
             <td class="muted small">${fmtDT(n.created_at)}</td>
           </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Событий пока нет.</p>'}
       </div>`;
+    initPhoneMask(el('nfSmsTestPhone'));
     el('nfSave').addEventListener('click', async () => {
       try {
         await api('/api/admin/notifications/settings', { method: 'PUT', body: {
@@ -384,7 +417,17 @@ A.sections.notify = async box => {
           notify_email_to: el('nfEmailTo').value.trim(),
           notify_telegram_enabled: el('nfTgEn').checked ? '1' : '0',
           notify_telegram_token: el('nfTgToken').value.trim(),
-          notify_telegram_chat: el('nfTgChat').value.trim()
+          notify_telegram_chat: el('nfTgChat').value.trim(),
+          notify_sms_enabled: el('nfSmsEn').checked ? '1' : '0',
+          notify_sms_provider: el('nfSmsProvider').value,
+          notify_sms_api_key: el('nfSmsKey').value,
+          notify_sms_login: el('nfSmsLogin').value.trim(),
+          notify_sms_sender: el('nfSmsSender').value.trim(),
+          notify_sms_test_phone: el('nfSmsTestPhone').value.trim(),
+          notify_max_enabled: el('nfMaxEn').checked ? '1' : '0',
+          notify_max_token: el('nfMaxToken').value,
+          notify_max_bot_link: el('nfMaxBotLink').value.trim(),
+          notify_max_test_user_id: el('nfMaxTestUser').value.trim()
         } });
         el('nfMsg').innerHTML = `<p style="color:var(--accent)">Настройки сохранены.</p>`;
         render();
@@ -392,6 +435,8 @@ A.sections.notify = async box => {
     });
     el('nfTestEmail').addEventListener('click', () => testNotify('email', box));
     el('nfTestTg').addEventListener('click', () => testNotify('telegram', box));
+    el('nfTestSms').addEventListener('click', () => testNotify('sms', box));
+    el('nfTestMax').addEventListener('click', () => testNotify('max', box));
     el('nfDrain').addEventListener('click', async () => {
       try {
         const r = await api('/api/admin/notifications/drain', { method: 'POST' });
@@ -428,6 +473,120 @@ A.sections.log = async box => {
         <td class="muted small" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${esc(l.details)}</td>
       </tr>`).join('')}</tbody></table></div>`;
 };
+
+/* ================================ ГРАФИК МАСТЕРОВ ================================ */
+// Понедельник недели с датой и сдвиг даты (клиентские помощники)
+function mondayOfC(ds) { const d = new Date(ds + 'T00:00:00Z'); return addDaysC(ds, -((d.getUTCDay() + 6) % 7)); }
+function addDaysC(ds, n) { const [y, m, d] = ds.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }
+
+A.sections.mschedule = async box => {
+  let weekStart = mondayOfC(todayStr());
+  const render = async () => {
+    const d = await api(`/api/admin/master-schedule?from=${weekStart}`);
+    const days = [...Array(7)].map((_, i) => addDaysC(d.from, i));
+    const byKey = {};
+    d.entries.forEach(e => { byKey[e.master_id + '|' + e.date] = e; });
+    box.innerHTML = `
+      <div class="cab-head"><h1>График мастеров</h1>
+        <div class="btn-row">
+          <button class="btn ghost small" id="msPrev">← Предыдущая</button>
+          <span class="muted small" style="align-self:center">${fmtDate(d.from)} — ${fmtDate(d.to)}</span>
+          <button class="btn ghost small" id="msToday">Текущая</button>
+          <button class="btn ghost small" id="msNext">Следующая →</button>
+          <button class="btn primary small" id="msCopy">⧉ Копировать предыдущую неделю</button>
+        </div>
+      </div>
+      <p class="muted small mb">Клик по ячейке — задать смену (время любое: гибкий график) или выходной. Если на дату запланирован хотя бы один мастер, онлайн-запись ограничивается сменами, и заказ автоматически закрепляется за мастером. Если смены на дату не заданы — пост работает по общим часам без привязки.</p>
+      ${d.masters.length ? `<div class="table-wrap"><table class="tbl msched">
+        <thead><tr><th style="min-width:150px">Мастер</th>${days.map(ds => {
+          const [, mm, dd] = ds.split('-');
+          const wd = new Date(ds + 'T00:00:00Z').getUTCDay();
+          const todayCls = ds === todayStr() ? ' today' : '';
+          return `<th class="msched-th${todayCls}">${WD[wd]}<br><span class="muted small">${dd}.${mm}</span></th>`;
+        }).join('')}</tr></thead>
+        <tbody>${d.masters.map(m => `
+          <tr class="${m.is_active ? '' : 'msched-inactive'}">
+            <td><b>${esc(m.name)}</b>${m.is_active ? '' : ' <span class="tag red">заблокирован</span>'}</td>
+            ${days.map(ds => {
+              const e = byKey[m.id + '|' + ds];
+              return `<td class="msched-cell${e ? (e.is_day_off ? ' off' : ' work') : ''}${ds === todayStr() ? ' today' : ''}" data-master="${m.id}" data-name="${esc(m.name)}" data-date="${ds}" tabindex="0" role="button">
+                ${e ? (e.is_day_off ? '<span class="tag red">выходной</span>' : `<b>${e.start_time.slice(0, 5)}</b><br><span class="muted small">${e.end_time.slice(0, 5)}</span>${e.note ? `<br><span class="muted small">✎ ${esc(e.note)}</span>` : ''}`) : '<span class="muted">—</span>'}
+              </td>`;
+            }).join('')}
+          </tr>`).join('')}</tbody></table></div>`
+        : `<div class="empty">Мастеров пока нет. Добавьте их в разделе «Мастера» — и стройте график здесь.</div>`}
+      <div class="panel" style="margin-top:16px">
+        <div class="eyebrow">Легенда</div>
+        <p class="muted small"><b>10:00–18:00</b> — запланированная смена (гибкая: время своё на каждый день) · <span class="tag red">выходной</span> — день не для работы · «—» — смена не задана (день работает по общим часам поста, без привязки к мастеру).</p>
+      </div>`;
+    el('msPrev').addEventListener('click', () => { weekStart = addDaysC(weekStart, -7); render(); });
+    el('msNext').addEventListener('click', () => { weekStart = addDaysC(weekStart, 7); render(); });
+    el('msToday').addEventListener('click', () => { weekStart = mondayOfC(todayStr()); render(); });
+    el('msCopy').addEventListener('click', async () => {
+      if (!(await confirmModal('Копировать неделю графика?', `Смены с ${fmtDate(addDaysC(weekStart, -7))} по ${fmtDate(addDaysC(weekStart, -1))} будут перенесены на текущую неделю (с перезаписью её графика).`, { okLabel: 'Копировать' }))) return;
+      try {
+        const r = await api('/api/admin/master-schedule/copy-week', { method: 'POST', body: { from: addDaysC(weekStart, -7), to: weekStart } });
+        toast(r.message); render();
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    box.querySelectorAll('.msched-cell').forEach(cell => cell.addEventListener('click', () => cellModal(cell.dataset, render)));
+  };
+  await render();
+};
+
+// Модал смены: работа/выходной, время, заметка, удаление
+async function cellModal(data, after) {
+  const d = await api(`/api/admin/master-schedule?from=${data.date}`);
+  const e = d.entries.find(x => String(x.master_id) === data.master && x.date === data.date);
+  const m = openModal(`
+    <h3>${esc(data.name)} · ${fmtDateHuman(data.date)}</h3>
+    <p class="modal-sub">Гибкий график: время смены задаётся отдельно на каждый день. Выходной запрещает запись и снимает слоты мастера на эту дату.</p>
+    <label class="checkline"><input type="radio" name="msMode" value="work" ${!e || !e.is_day_off ? 'checked' : ''}><span>Рабочая смена</span></label>
+    <div class="filters" style="margin:10px 0 0">
+      <label class="field">С<input type="time" id="msStart" value="${e && !e.is_day_off ? e.start_time : d.work_start}" ${e && e.is_day_off ? 'disabled' : ''}></label>
+      <label class="field">До<input type="time" id="msEnd" value="${e && !e.is_day_off ? e.end_time : d.work_end}" ${e && e.is_day_off ? 'disabled' : ''}></label>
+    </div>
+    <label class="checkline mt"><input type="radio" name="msMode" value="off" ${e && e.is_day_off ? 'checked' : ''}><span>Выходной день</span></label>
+    <label class="field mt">Заметка<input id="msNote" maxlength="200" value="${esc(e?.note || '')}" placeholder="Например: совмещение с соседней сменой"></label>
+    <div id="msWarn"></div>
+    <p class="form-error" id="msErr"></p>
+    <div class="btn-row mt">
+      <button class="btn primary" id="msSave">Сохранить</button>
+      ${e ? '<button class="btn danger" id="msDel">Удалить запись графика</button>' : ''}
+    </div>`);
+  const modeOff = () => m.el.querySelector('input[name="msMode"]:checked').value === 'off';
+  m.el.querySelectorAll('input[name="msMode"]').forEach(r => r.addEventListener('change', () => {
+    m.el.querySelector('#msStart').disabled = modeOff();
+    m.el.querySelector('#msEnd').disabled = modeOff();
+  }));
+  m.el.querySelector('#msSave').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/admin/master-schedule', { method: 'POST', body: {
+        masterId: Number(data.master), date: data.date,
+        is_day_off: modeOff(),
+        start_time: m.el.querySelector('#msStart').value.slice(0, 5),
+        end_time: m.el.querySelector('#msEnd').value.slice(0, 5),
+        note: m.el.querySelector('#msNote').value.trim()
+      } });
+      m.close();
+      toast(r.message);
+      if (r.conflicts?.length) {
+        openModal(`<h3>Требуется внимание</h3><p class="modal-sub">${esc(r.message)}</p>
+          <div class="table-wrap"><table class="tbl"><thead><tr><th>№</th><th>Клиент</th><th>Время</th></tr></thead><tbody>
+          ${r.conflicts.map(c => `<tr><td>№${c.id}</td><td>${esc(c.client_name)}</td><td>${c.start_time}–${c.end_time}</td></tr>`).join('')}</tbody></table></div>`, { wide: true });
+      }
+      after();
+    } catch (e2) { m.el.querySelector('#msErr').textContent = e2.message; }
+  });
+  const del = m.el.querySelector('#msDel');
+  if (del) del.addEventListener('click', async () => {
+    if (!(await confirmModal('Удалить запись графика?', 'День снова станет «не заданным»: пост будет работать по общим часам без привязки к мастеру.', { okLabel: 'Удалить', danger: true }))) return;
+    try {
+      await api(`/api/admin/master-schedule/${e.id}`, { method: 'DELETE' });
+      m.close(); toast('Запись графика удалена.'); after();
+    } catch (e2) { m.el.querySelector('#msErr').textContent = e2.message; }
+  });
+}
 
 /* ================================ НАСТРОЙКИ ================================ */
 A.sections.settings = async box => {

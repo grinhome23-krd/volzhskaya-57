@@ -142,3 +142,41 @@ async function loadPublic() {
   return r;
 }
 function el(id) { return document.getElementById(id); }
+
+/* ---------- Маска телефона: всегда +7, даже если клиент начал вводить с 8 ---------- */
+// Правила: ведущая 8 или 7 (код страны) убирается и заменяется на +7;
+// номер из 10 цифр (без кода страны) дополняется до +7.
+function formatPhoneRu(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (!d) return '';
+  d = d.replace(/^[78]+/, '');      // «8918…», «+7918…», «7918…», «8 918…» → «918…»
+  d = ('7' + d).slice(0, 11);       // код страны +7 добавляется всегда
+  const p = d.slice(1);             // 10 значащих цифр
+  let out = '+7';
+  if (p.length) out += ' (' + p.slice(0, 3);
+  if (p.length >= 3) out += ')';
+  if (p.length > 3) out += ' ' + p.slice(3, 6);
+  if (p.length > 6) out += '-' + p.slice(6, 8);
+  if (p.length > 8) out += '-' + p.slice(8, 10);
+  return out;
+}
+// Полностью очищенное поле остаётся пустым; при вводе маска достраивается сама.
+function initPhoneMask(input) {
+  if (!input || input.dataset.phoneMasked) return;
+  input.dataset.phoneMasked = '1';
+  input.addEventListener('input', () => {
+    const digits = input.value.replace(/\D/g, '');
+    input.value = digits ? formatPhoneRu(input.value) : '';
+    input.dispatchEvent(new Event('phone-masked', { bubbles: false }));
+  });
+}
+// Автоприменение ко всем статическим полям телефона (inputmode="tel")
+document.querySelectorAll('input[inputmode="tel"]').forEach(initPhoneMask);
+
+/* ---------- Источник заказа ---------- */
+const SOURCE_RU = { site: 'сайт', admin: 'админ', phone: 'телефон', walkin: 'лично' };
+function sourceTag(code) {
+  const ru = SOURCE_RU[code] || code || '';
+  const cls = code === 'admin' || code === 'phone' || code === 'walkin' ? 'tag acc' : 'tag';
+  return `<span class="${cls}">${esc(ru)}</span>`;
+}

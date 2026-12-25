@@ -151,7 +151,7 @@ el('next3').addEventListener('click', () => {
   const phone = el('cPhone').value.trim();
   const digits = phone.replace(/\D/g, '');
   if (name.length < 2) { el('err3').textContent = 'Укажите имя'; return; }
-  if (digits.length !== 11 || !/^7|8/.test(digits)) { el('err3').textContent = 'Укажите телефон в формате +7 (XXX) XXX-XX-XX'; return; }
+  if (!/^\d{11}$/.test(digits)) { el('err3').textContent = 'Укажите телефон в формате +7 (XXX) XXX-XX-XX'; return; }
   el('err3').textContent = '';
   const card = el('confirmCard');
   card.innerHTML = `

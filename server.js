@@ -60,6 +60,7 @@ app.use('/api/client', require('./routes/client'));
 app.use('/api/master', require('./routes/master'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/admin', require('./routes/admin2'));
+app.use('/api/integrations', require('./routes/integrations'));
 
 // ---------------------------------------------------------------- статика
 const publicDir = path.join(__dirname, 'public');

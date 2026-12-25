@@ -2,7 +2,8 @@
 'use strict';
 const express = require('express');
 const sessions = require('../lib/sessions');
-const { db, logAction, BUSY_STATUSES } = require('../db/database');
+const { db, logAction, BUSY_STATUSES, getSettings } = require('../db/database');
+const { queue } = require('../lib/notify');
 const { createBookingTx, rescheduleBooking, dayWindow } = require('../lib/slots');
 const U = require('../lib/util');
 
@@ -83,6 +84,10 @@ router.post('/bookings', U.wrap((req, res) => {
     comment: U.clean(b.comment, 500), service, source: 'admin', created_by: req.user.id
   });
   logAction(req.user.id, 'admin', 'admin_create_booking', 'booking', id, { client: name, date: b.date, time: b.time }, req.ip);
+  // уведомление клиенту: MAX, если привязан, иначе SMS на номер заказа
+  queue('auto', 'booking_created', 'Запись в Волжская 57',
+    `Вы записаны: ${b.date} ${b.time} — ${service.name}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
+    'booking', id, { userId, phone });
   res.status(201).json({ ok: true, id });
 }));
 
@@ -133,7 +138,7 @@ router.post('/bookings/:id/status', U.wrap((req, res) => {
   if (terminal.includes(from)) throw U.err(409, `Статус «${RU(from)}» итоговый и не меняется`);
   if (!['new', 'confirmed', 'arrived', 'cancelled_admin', 'no_show'].includes(to)) throw U.err(400, 'Недопустимый статус');
   if (to === 'cancelled_admin' || to === 'no_show') {
-    db.prepare("UPDATE bookings SET status=?, cancel_reason=?, shift_id=NULL, master_id=NULL, updated_at=datetime('now') WHERE id=?")
+    db.prepare("UPDATE bookings SET status=?, cancel_reason=?, shift_id=NULL, master_id=NULL, master_schedule_id=NULL, updated_at=datetime('now') WHERE id=?")
       .run(to, U.clean(req.body?.reason, 200), id);
   } else {
     db.prepare("UPDATE bookings SET status=?, updated_at=datetime('now') WHERE id=?").run(to, id);
@@ -300,6 +305,82 @@ router.delete('/schedule/exceptions/:id', U.wrap((req, res) => {
   db.prepare('DELETE FROM schedule_exceptions WHERE id=?').run(Number(req.params.id));
   logAction(req.user.id, 'admin', 'schedule_exception_delete', 'schedule_exception', req.params.id, {}, req.ip);
   res.json({ ok: true });
+}));
+
+// ------------------------------------------------------------- График мастеров
+// Понедельник недели, содержащей дату
+const mondayOf = d => {
+  const wd = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  return U.addDays(d, -wd);
+};
+
+// Сетка недели: мастера + их смены (в том числе гибкие — произвольное время)
+router.get('/master-schedule', U.wrap((req, res) => {
+  const from = U.validDate(req.query.from) ? mondayOf(req.query.from) : mondayOf(U.todayStr());
+  const to = U.addDays(from, 6);
+  const masters = db.prepare("SELECT id, name, is_active FROM users WHERE role='master' ORDER BY is_active DESC, name").all();
+  const entries = db.prepare('SELECT id, master_id, date, start_time, end_time, is_day_off, note FROM master_schedule WHERE date>=? AND date<=? ORDER BY date').all(from, to);
+  res.json({ from, to, masters, entries, work_start: getSettings().work_start, work_end: getSettings().work_end });
+}));
+
+// Задать/изменить смену мастера на дату (upsert). is_day_off — выходной;
+// для рабочего дня время любое (гибкий график), проверяется только корректность интервалов.
+router.post('/master-schedule', U.wrap((req, res) => {
+  const b = req.body || {};
+  const master = db.prepare("SELECT id, name FROM users WHERE id=? AND role='master'").get(Number(b.masterId));
+  if (!master) throw U.err(400, 'Мастер не найден');
+  const date = String(b.date || '');
+  if (!U.validDate(date)) throw U.err(400, 'Некорректная дата');
+  const off = b.is_day_off ? 1 : 0;
+  let st = null, en = null;
+  if (!off) {
+    st = String(b.start_time || '').slice(0, 5); en = String(b.end_time || '').slice(0, 5);
+    if (!U.validTime(st) || !U.validTime(en)) throw U.err(400, 'Укажите время начала и конца смены (ЧЧ:ММ)');
+    if (U.toMin(st) >= U.toMin(en)) throw U.err(400, 'Начало смены должно быть раньше окончания');
+  }
+  const r = db.prepare(`INSERT INTO master_schedule(master_id,date,start_time,end_time,is_day_off,note)
+    VALUES(?,?,?,?,?,?)
+    ON CONFLICT(master_id,date) DO UPDATE SET start_time=excluded.start_time, end_time=excluded.end_time,
+      is_day_off=excluded.is_day_off, note=excluded.note, updated_at=datetime('now')`)
+    .run(master.id, date, st, en, off, U.clean(b.note, 200));
+  // предупреждение: активные записи, выходящие за границы новой смены
+  const conflicts = off
+    ? db.prepare(`SELECT id, client_name, start_time, end_time FROM bookings WHERE date=? AND master_id=? AND status IN (${BUSY_STATUSES.map(() => '?').join(',')})`)
+      .all(date, master.id, ...BUSY_STATUSES)
+    : db.prepare(`SELECT id, client_name, start_time, end_time FROM bookings WHERE date=? AND master_id=? AND status IN (${BUSY_STATUSES.map(() => '?').join(',')}) AND (start_time < ? OR end_time > ?)`)
+      .all(date, master.id, ...BUSY_STATUSES, st, en);
+  logAction(req.user.id, 'admin', 'master_schedule_set', 'master_schedule', r.lastInsertRowid, { master: master.name, date, off, start: st, end: en }, req.ip);
+  res.json({ ok: true, conflicts, message: off
+    ? (conflicts.length ? `Выходной задан, но у мастера есть активные записи на этот день (${conflicts.length}) — решите их вручную.` : 'Выходной день сохранён.')
+    : (conflicts.length ? `Смена сохранена, но ${conflicts.length} записей мастера выходят за её границы — решите их вручную.` : 'Смена сохранена.') });
+}));
+
+router.delete('/master-schedule/:id', U.wrap((req, res) => {
+  const row = db.prepare('SELECT id, master_id, date FROM master_schedule WHERE id=?').get(Number(req.params.id));
+  if (!row) throw U.err(404, 'Запись графика не найдена');
+  db.prepare('DELETE FROM master_schedule WHERE id=?').run(row.id);
+  logAction(req.user.id, 'admin', 'master_schedule_delete', 'master_schedule', row.id, { date: row.date }, req.ip);
+  res.json({ ok: true });
+}));
+
+// Копирование недели графика на другую неделю (с перезаписью целевой недели)
+router.post('/master-schedule/copy-week', U.wrap((req, res) => {
+  const from = mondayOf(String(req.body?.from || ''));
+  const to = mondayOf(String(req.body?.to || ''));
+  if (!U.validDate(from) || !U.validDate(to)) throw U.err(400, 'Некорректные даты недель');
+  const shift = Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+  if (!shift || shift % 7 !== 0 || Math.abs(shift) > 7 * 53) throw U.err(400, 'Копирование возможно на целое число недель');
+  const src = db.prepare('SELECT master_id, date, start_time, end_time, is_day_off, note FROM master_schedule WHERE date>=? AND date<=?').all(from, U.addDays(from, 6));
+  const upd = db.prepare(`INSERT INTO master_schedule(master_id,date,start_time,end_time,is_day_off,note)
+    VALUES(?,?,?,?,?,?)
+    ON CONFLICT(master_id,date) DO UPDATE SET start_time=excluded.start_time, end_time=excluded.end_time,
+      is_day_off=excluded.is_day_off, note=excluded.note, updated_at=datetime('now')`);
+  const n = db.transaction(() => {
+    for (const e of src) upd.run(e.master_id, U.addDays(e.date, shift), e.start_time, e.end_time, e.is_day_off, e.note);
+    return src.length;
+  }).immediate();
+  logAction(req.user.id, 'admin', 'master_schedule_copy', 'master_schedule', '', { from, to, copied: n }, req.ip);
+  res.json({ ok: true, copied: n, message: n ? `Скопировано записей графика: ${n}.` : 'В исходной неделе графика нет — копировать нечего.' });
 }));
 
 module.exports = router;

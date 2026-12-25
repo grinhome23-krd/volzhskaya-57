@@ -10,6 +10,10 @@ initHeader();
   const me = await api('/api/auth/me').catch(() => ({ user: null }));
   if (me.user && me.user.role === 'client') enterCab(me.user);
   else showAuth();
+  // возврат из OAuth-провайдера
+  const q = new URLSearchParams(location.search);
+  if (q.get('oauth') === 'ok') { toast('Вход выполнен через внешний сервис.'); history.replaceState(null, '', '/client.html'); }
+  if (q.get('oauth') === 'error') { toast('Вход через сервис не удался: ' + (q.get('message') || 'попробуйте ещё раз'), 'err'); history.replaceState(null, '', '/client.html'); }
 })();
 
 function showAuth() {
@@ -17,14 +21,58 @@ function showAuth() {
   el('cabSection').classList.add('hidden');
   el('logoutBtn').classList.add('hidden');
   el('whoBox').hidden = true;
+  renderOAuthButtons();
 }
-el('tabLogin').addEventListener('click', () => switchTab(true));
-el('tabRegister').addEventListener('click', () => switchTab(false));
-function switchTab(login) {
-  el('tabLogin').classList.toggle('active', login);
-  el('tabRegister').classList.toggle('active', !login);
-  el('loginForm').classList.toggle('hidden', !login);
-  el('regForm').classList.toggle('hidden', login);
+
+/* ---------- Вкладки: SMS-код / пароль / регистрация ---------- */
+const TABS = { code: ['tabCode', 'codeForm'], login: ['tabLogin', 'loginForm'], register: ['tabRegister', 'regForm'] };
+el('tabCode').addEventListener('click', () => switchTab('code'));
+el('tabLogin').addEventListener('click', () => switchTab('login'));
+el('tabRegister').addEventListener('click', () => switchTab('register'));
+function switchTab(name) {
+  for (const [key, [btn, form]] of Object.entries(TABS)) {
+    el(btn).classList.toggle('active', key === name);
+    el(form).classList.toggle('hidden', key !== name);
+  }
+}
+
+/* ---------- Вход по SMS-коду ---------- */
+el('requestCode').addEventListener('click', async () => {
+  el('codeErr').textContent = '';
+  const phone = el('codePhone').value.trim();
+  if (phone.replace(/\D/g, '').length !== 11) { el('codeErr').textContent = 'Введите телефон в формате +7 (XXX) XXX-XX-XX'; return; }
+  el('requestCode').disabled = true;
+  try {
+    const r = await api('/api/auth/request-code', { method: 'POST', body: { phone } });
+    el('codeHint').textContent = r.message + (r.dev_code ? ` — код: ${r.dev_code}` : '');
+    el('codeValue').focus();
+    toast(r.message);
+  } catch (e) { el('codeErr').textContent = e.message; }
+  el('requestCode').disabled = false;
+});
+el('codeForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  el('codeErr').textContent = '';
+  try {
+    const r = await api('/api/auth/login-code', { method: 'POST', body: {
+      phone: el('codePhone').value.trim(),
+      code: el('codeValue').value.trim(),
+      name: el('codeName').value.trim()
+    } });
+    if (r.created) toast('Кабинет создан. Добро пожаловать!');
+    enterCab(r.user);
+  } catch (err) { el('codeErr').textContent = err.message; }
+});
+
+/* ---------- Вход через российские сервисы (VK ID / Yandex ID / Госуслуги) ---------- */
+async function renderOAuthButtons() {
+  const box = el('oauthBtns');
+  try {
+    const r = await api('/api/auth/oauth/providers');
+    const btns = r.providers.filter(p => p.configured)
+      .map(p => `<a class="btn ghost small" href="/api/auth/oauth/${p.code}/start">${esc(p.name)}</a>`).join('');
+    box.innerHTML = btns || `<span class="muted small">Внешние сервисы входа не подключены — используйте SMS-код или пароль.</span>`;
+  } catch { box.innerHTML = `<span class="muted small">Сервисы входа недоступны.</span>`; }
 }
 
 el('loginForm').addEventListener('submit', async e => {
@@ -76,6 +124,46 @@ async function refresh() {
   renderNearest(upcoming);
   renderUpcoming(upcoming);
   renderHistory(history);
+  loadMax();
+}
+
+/* ---------- Уведомления: MAX / SMS ---------- */
+async function loadMax() {
+  const box = el('maxState'), text = el('maxText'), btns = el('maxBtns'), codeBox = el('maxCodeBox');
+  try {
+    const s = await api('/api/client/max/status');
+    if (s.linked) {
+      box.innerHTML = `<span class="tag acc">MAX привязан</span>`;
+      text.textContent = 'Уведомления о ваших записях приходят в MAX. Отвечать на сообщения бота не нужно.';
+      btns.innerHTML = `<button class="btn ghost small" id="maxUnlink">Отвязать MAX</button>`;
+      el('maxUnlink').addEventListener('click', async () => {
+        await api('/api/client/max/unlink', { method: 'POST' }).catch(() => {});
+        toast('MAX отвязан — уведомления будут приходить по SMS.');
+        loadMax();
+      });
+    } else {
+      box.innerHTML = `<span class="tag">SMS на ${esc(fmtPhone(st.user?.phone || ''))}</span>`;
+      text.textContent = 'Пока уведомления приходят SMS на ваш номер. Привяжите мессенджер MAX — и уведомления будут приходить туда (быстрее и без платы за SMS).';
+      btns.innerHTML = `<button class="btn ghost small" id="maxLink">Привязать MAX</button>`;
+      el('maxLink').addEventListener('click', async () => {
+        codeBox.innerHTML = '';
+        try {
+          const r = await api('/api/client/max/link', { method: 'POST' });
+          codeBox.innerHTML = `
+            <div class="report-box" style="margin-top:10px">
+              <p style="margin:0 0 6px">1. Откройте ${r.bot_link ? `<a href="${esc(r.bot_link)}" style="color:var(--accent)">бота в MAX</a>` : 'бота в MAX (ссылку выдаёт администратор)'}.</p>
+              <p style="margin:0 0 6px">2. Отправьте команду: <b>/start ${esc(r.code)}</b></p>
+              <p class="muted small" style="margin:0">Код действует 15 минут. После привязки уведомления будут приходить в MAX.</p>
+            </div>`;
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    }
+  } catch {
+    box.innerHTML = `<span class="tag">SMS</span>`;
+    text.textContent = 'Уведомления о записях приходят SMS на номер телефона.';
+    btns.innerHTML = '';
+    codeBox.innerHTML = '';
+  }
 }
 
 /* ---------- Ближайшая запись (жёлтый акцент) ---------- */

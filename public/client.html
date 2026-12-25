@@ -36,18 +36,32 @@
   <section id="authSection" class="container">
     <div class="auth-box">
       <div class="tab-switch">
-        <button id="tabLogin" class="active">Вход</button>
+        <button id="tabCode" class="active">Вход по SMS</button>
+        <button id="tabLogin">По паролю</button>
         <button id="tabRegister">Регистрация</button>
       </div>
       <div class="panel">
-        <form id="loginForm" class="form-grid one">
-          <h2 class="panel-title">Вход в кабинет</h2>
+        <!-- Вход по SMS-коду (по умолчанию) -->
+        <form id="codeForm" class="form-grid one">
+          <h2 class="panel-title">Вход по номеру телефона</h2>
+          <label class="field">Телефон<input id="codePhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
+          <button class="btn ghost w100" id="requestCode" type="button">Получить код по SMS</button>
+          <p class="muted small" id="codeHint" style="margin:0"></p>
+          <label class="field">Код из SMS<input id="codeValue" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code"></label>
+          <label class="field" id="codeNameWrap">Имя (заполните, если у вас ещё нет кабинета)<input id="codeName" maxlength="80" placeholder="Как к вам обращаться" autocomplete="name"></label>
+          <p class="form-error" id="codeErr"></p>
+          <button class="btn primary w100">Войти</button>
+          <p class="muted small">Код действует 5 минут. Если SMS не пришло — войдите по паролю; новый телефон создаст кабинет автоматически.</p>
+        </form>
+        <!-- Вход по паролю -->
+        <form id="loginForm" class="form-grid one hidden">
+          <h2 class="panel-title">Вход по паролю</h2>
           <label class="field">Телефон<input id="loginPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__" autocomplete="tel"></label>
           <label class="field">Пароль<input id="loginPassword" type="password" maxlength="100" autocomplete="current-password"></label>
           <p class="form-error" id="loginErr"></p>
           <button class="btn primary w100">Войти</button>
-          <p class="muted small">Идентификатор — номер телефона. SMS-подтверждение подключается при наличии провайдера; сейчас вход выполняется по паролю.</p>
         </form>
+        <!-- Регистрация -->
         <form id="regForm" class="form-grid one hidden">
           <h2 class="panel-title">Регистрация</h2>
           <label class="field">Имя<input id="regName" maxlength="80" placeholder="Как к вам обращаться" autocomplete="name"></label>
@@ -57,6 +71,10 @@
           <button class="btn primary w100">Создать кабинет</button>
           <p class="muted small">Кабинет позволяет просматривать, переносить и отменять записи, видеть историю посещений.</p>
         </form>
+        <hr class="divider">
+        <div class="eyebrow" style="margin-bottom:8px">Или войдите через сервис</div>
+        <div class="btn-row" id="oauthBtns"><span class="muted small">Загрузка…</span></div>
+        <p class="muted small" style="margin-top:8px">Вход доступен через VK ID, Yandex ID и Госуслуги, когда они подключены администратором (кнопки появляются автоматически).</p>
       </div>
     </div>
   </section>
@@ -74,6 +92,14 @@
 
     <!-- Ближайшая запись -->
     <div id="nearestBox"></div>
+
+    <!-- Уведомления: MAX / SMS -->
+    <div class="panel" style="margin-top:18px">
+      <div class="flex-between"><div class="eyebrow">Уведомления о заказах</div><span id="maxState"></span></div>
+      <p class="muted small" id="maxText" style="margin:6px 0 10px">Загрузка…</p>
+      <div class="btn-row" id="maxBtns"></div>
+      <div id="maxCodeBox"></div>
+    </div>
 
     <div class="section-head" style="margin-top:26px;margin-bottom:14px">
       <div><div class="eyebrow">Управление</div><h2 style="font-size:22px">Мои записи</h2></div>

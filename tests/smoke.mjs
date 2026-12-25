@@ -343,7 +343,202 @@ async function main() {
     ok(hist.json.rates.length === 2 && hist.json.rates[0].rate_percent === 50, 'История процентов сохраняется (40% и 50%)');
   }
 
-  console.log('\n=== 5. Сохранение данных после перезапуска сервера ===');
+  console.log('\n=== 5. График мастеров: смены, привязка заказов, заказы мастера, маска +7 ===');
+  {
+    const today = todayStr();
+    const monday = d => { const dt = new Date(d + 'T00:00:00Z'); return addDaysISO(d, -((dt.getUTCDay() + 6) % 7)); };
+    const svc = (await req('GET', '/api/public')).json.services[0]; // 30 мин
+    const masters = await req('GET', '/api/admin/masters', undefined, adminC);
+    const m1 = masters.json.find(m => m.name === 'Сергей Мастеров');
+
+    // --- маска телефона на сервере: ведущая 8 → +7, 10 цифр → +7, мусор отклоняется ---
+    const maskDate = addDaysISO(today, 26);
+    const mask1 = await req('POST', '/api/bookings', { name: 'Маска Восемь', phone: '89181234567', serviceId: svc.id, date: maskDate, time: '09:00' });
+    ok(mask1.status === 201 && mask1.json.booking.client_phone === '79181234567', 'Телефон «8918…» нормализуется в +7 (7918…)');
+    const mask2 = await req('POST', '/api/admin/bookings', { name: 'Маска Десять', phone: '918 123 45 67', serviceId: svc.id, date: maskDate, time: '09:30', bindToClient: false }, adminC);
+    ok(mask2.status === 201, 'Телефон из 10 цифр дополняется кодом +7');
+    const badPhone = await req('POST', '/api/bookings', { name: 'X', phone: '12345', serviceId: svc.id, date: maskDate, time: '09:30' });
+    ok(badPhone.status === 400, 'Некорректный телефон отклонён');
+
+    // --- график мастеров: гибкая смена и выходной ---
+    const day = addDaysISO(today, 20);
+    const setShift = await req('POST', '/api/admin/master-schedule', { masterId: m1.id, date: day, start_time: '10:00', end_time: '18:00', note: 'гибкая смена' }, adminC);
+    ok(setShift.status === 200, 'Администратор задал гибкую смену мастера 10:00–18:00');
+    const week = await req('GET', `/api/admin/master-schedule?from=${day}`, undefined, adminC);
+    ok(week.json.entries.some(e => e.master_id === m1.id && e.date === day && e.start_time === '10:00' && e.end_time === '18:00'), 'Смена видна в сетке недели');
+    const setOff = await req('POST', '/api/admin/master-schedule', { masterId: m1.id, date: addDaysISO(day, 1), is_day_off: true }, adminC);
+    ok(setOff.status === 200, 'Администратор отметил выходной день');
+    const badShift = await req('POST', '/api/admin/master-schedule', { masterId: m1.id, date: day, start_time: '18:00', end_time: '10:00' }, adminC);
+    ok(badShift.status === 400, 'Смена с началом позже конца отклонена');
+
+    // --- слоты ограничиваются сменой из графика ---
+    const slots = (await req('GET', `/api/slots?date=${day}&serviceId=${svc.id}`)).json.slots;
+    ok(slots.length > 0 && slots[0] === '10:00' && addMin(slots[slots.length - 1], svc.duration_min) <= '18:00',
+      'Слоты на день рассчитываются в границах запланированной смены (10:00–18:00)');
+    ok(!slots.includes('09:45') && !slots.includes('18:00'), 'Интервалы вне смены не предлагаются');
+
+    // --- заказ с сайта автоматически привязывается к смене мастера ---
+    const t0 = slots[0];
+    const auto = await req('POST', '/api/bookings', { name: 'График Клиент', phone: '+7 (905) 123-45-67', serviceId: svc.id, date: day, time: t0 });
+    ok(auto.status === 201 && auto.json.booking.master_id === m1.id && auto.json.booking.master_schedule_id,
+      'Заказ закреплён за мастером по графику (master_id + смена)');
+    const outside = await req('POST', '/api/bookings', { name: 'Вне Смены', phone: '+79050000001', serviceId: svc.id, date: day, time: '20:00' });
+    ok(outside.status === 409, 'Запись вне запланированных смен отклонена (409)', `статус ${outside.status}: ${JSON.stringify(outside.json)}`);
+
+    // --- копирование недели графика ---
+    const cp = await req('POST', '/api/admin/master-schedule/copy-week', { from: monday(day), to: addDaysISO(monday(day), 7) }, adminC);
+    ok(cp.status === 200 && cp.json.copied >= 1, `Копирование недели: ${cp.json.copied} записей перенесено`);
+    const week2 = await req('GET', `/api/admin/master-schedule?from=${addDaysISO(monday(day), 7)}`, undefined, adminC);
+    ok(week2.json.entries.some(e => e.master_id === m1.id && e.date === addDaysISO(day, 7) && e.start_time === '10:00'), 'Смена появилась и на следующей неделе');
+
+    // --- мастер видит свой график (кабинет показывает 14 дней) ---
+    const nearDay = addDaysISO(today, 5);
+    const near = await req('POST', '/api/admin/master-schedule', { masterId: m1.id, date: nearDay, start_time: '09:00', end_time: '15:00', note: 'обычная смена' }, adminC);
+    ok(near.status === 200, 'Администратор задал смену в пределах двух недель');
+    const mySched = await req('GET', '/api/master/schedule', undefined, masterC);
+    ok(mySched.status === 200 && mySched.json.entries.some(e => e.date === nearDay && !e.is_day_off && e.start_time === '09:00'),
+      'Мастер видит свои смены в кабинете');
+
+    // --- мастер создаёт заказ по телефону ---
+    const phoneDay = addDaysISO(today, 22);
+    const ord = await req('POST', '/api/master/bookings', { channel: 'phone', name: 'Позвонил Клиент', phone: '89187776655', serviceId: svc.id, date: phoneDay, time: '11:00', comment: 'звонок', vehicle: 'Lada Vesta' }, masterC);
+    ok(ord.status === 201 && ord.json.booking.source === 'phone' && ord.json.booking.master_id === m1.id && ord.json.booking.status === 'confirmed',
+      'Мастер создал заказ по телефону (источник «phone», статус «Подтверждена», закреплён за ним)');
+    const conflictOrd = await req('POST', '/api/master/bookings', { channel: 'phone', name: 'Второй', phone: '+79187776655', serviceId: svc.id, date: phoneDay, time: '11:15' }, masterC);
+    ok(conflictOrd.status === 409, 'Пересекающийся заказ мастера отклоняется (409)');
+
+    // --- заказ «лично, сейчас» (без времени) ---
+    const walkin = await req('POST', '/api/master/bookings', { channel: 'walkin', name: 'Пришёл Сам', phone: '+79081112233', serviceId: svc.id, date: addDaysISO(today, 23) }, masterC);
+    ok(walkin.status === 201 && walkin.json.booking.source === 'walkin' && /^\d{2}:\d{2}$/.test(walkin.json.booking.start_time),
+      `Заказ «лично» создан со временем «сейчас» (${walkin.json?.booking?.start_time})`);
+
+    // --- мастер видит свои заказы, включая привязанные графиком ---
+    const myOrders = await req('GET', '/api/master/orders', undefined, masterC);
+    ok(myOrders.json.orders.some(o => o.id === ord.json.booking.id) && myOrders.json.orders.some(o => o.id === auto.json.booking.id),
+      'В списке заказов мастера: созданный им заказ и заказ, закреплённый графиком');
+
+    // --- дни без графика работают по-старому (без привязки) ---
+    const freeDay = addDaysISO(today, 24);
+    const fb = await req('POST', '/api/bookings', { name: 'Без графика', phone: '+79050000002', serviceId: svc.id, date: freeDay, time: '09:00' });
+    ok(fb.status === 201 && fb.json.booking.master_id === null, 'День без графика: пост работает по общим часам, заказ без мастера');
+
+    // --- перенос записи пересчитывает привязку к мастеру ---
+    await req('POST', '/api/admin/master-schedule', { masterId: m1.id, date: addDaysISO(day, 7), start_time: '12:00', end_time: '19:00' }, adminC);
+    const rs = await req('POST', `/api/admin/bookings/${fb.json.booking.id}/reschedule`, { date: addDaysISO(day, 7), time: '13:00' }, adminC);
+    const rsAfter = await req('GET', `/api/admin/bookings/${fb.json.booking.id}`, undefined, adminC);
+    ok(rs.status === 200 && rsAfter.json.master_id === m1.id, 'После переноса заказ закрепился за мастером по графику новой даты');
+
+    // --- отмена очищает привязку ---
+    const cx = await req('POST', `/api/admin/bookings/${auto.json.booking.id}/status`, { status: 'cancelled_admin', reason: 'тест графика' }, adminC);
+    const cxAfter = await req('GET', `/api/admin/bookings/${auto.json.booking.id}`, undefined, adminC);
+    ok(cx.status === 200 && cxAfter.json.master_id === null && cxAfter.json.master_schedule_id === null, 'Отмена записи освобождает и мастера, и смену графика');
+
+    // --- редактирование телефона записи с 8 ---
+    const phEdit = await req('PUT', `/api/admin/bookings/${mask2.json.id}`, { phone: '89051112233' }, adminC);
+    const phAfter = await req('GET', `/api/admin/bookings/${mask2.json.id}`, undefined, adminC);
+    ok(phEdit.status === 200 && phAfter.json.client_phone === '79051112233', 'Редактирование телефона с ведущей 8 нормализуется');
+  }
+
+  console.log('\n=== 6. SMS-код, OAuth-сервисы, MAX/SMS-уведомления, редактирование заказа мастером ===');
+  {
+    const today = todayStr();
+
+    // --- OAuth: без env-ключей провайдеры честно отключены ---
+    const provs = await req('GET', '/api/auth/oauth/providers');
+    ok(provs.status === 200 && provs.json.providers.length === 3 && provs.json.providers.every(p => !p.configured),
+      'VK ID / Yandex ID / Госуслуги: 3 провайдера, без ключей — не настроены');
+    const oaStart = await req('GET', '/api/auth/oauth/vkid/start');
+    ok(oaStart.status === 503, 'Вход через VK ID без ключей отклоняется (503)');
+    const oaBad = await req('GET', '/api/auth/oauth/unknown/start');
+    ok(oaBad.status === 404, 'Неизвестный провайдер — 404');
+
+    // --- SMS-код: выдача, неверный код, вход с созданием кабинета ---
+    const rc1 = await req('POST', '/api/auth/request-code', { phone: '+7 (905) 000-00-10' });
+    ok(rc1.status === 200 && /^\d{6}$/.test(rc1.json.dev_code || ''), 'Код входа выдан (dev-режим: код в ответе с пометкой)');
+    const badCode = await req('POST', '/api/auth/login-code', { phone: '+79050000010', code: '000000' });
+    ok(badCode.status === 401, 'Неверный код отклоняется (401)');
+    const smsLogin = await req('POST', '/api/auth/login-code', { phone: '+79050000010', code: rc1.json.dev_code, name: 'Смс Клиент' });
+    ok(smsLogin.status === 201 && smsLogin.json.user.role === 'client' && smsLogin.json.created === true,
+      'Вход по коду: новый телефон автоматически создал кабинет клиента');
+    const smsC = cookieOf(smsLogin);
+    const meSms = await req('GET', '/api/auth/me', undefined, smsC);
+    ok(meSms.json.user?.name === 'Смс Клиент' && meSms.json.user?.phone === '79050000010', 'Сессия после входа по SMS-коду активна');
+    const rc2 = await req('POST', '/api/auth/request-code', { phone: '89050000010' });
+    ok(rc2.status === 200 && rc2.json.dev_code, 'Повторный запрос кода (номер с ведущей 8 нормализуется)');
+    const again = await req('POST', '/api/auth/login-code', { phone: '+79050000010', code: rc2.json.dev_code });
+    ok(again.status === 200 && again.json.created === false, 'Повторный вход по коду не создаёт дубль кабинета');
+    const rc3 = await req('POST', '/api/auth/login-code', { phone: '+79050000010', code: '12345' });
+    ok(rc3.status === 400, 'Код не из 6 цифр отклоняется');
+    // лимит: 5 запросов за 15 минут на IP+телефон, успех счётчик не сбрасывает
+    let lastRc = null;
+    for (let i = 0; i < 5; i++) lastRc = await req('POST', '/api/auth/request-code', { phone: '+79050000020' });
+    ok(lastRc.status === 200, 'Пять запросов кода проходят');
+    const rc6 = await req('POST', '/api/auth/request-code', { phone: '+79050000020' });
+    ok(rc6.status === 429, `Шестой запрос кода ограничен (429, защита от расхода SMS)`);
+
+    // --- MAX: привязка через вебхук бота ---
+    await req('PUT', '/api/admin/notifications/settings', { notify_max_enabled: '1', notify_max_bot_link: 'https://max.ru/demo-bot' }, adminC);
+    const nfCfg = await req('GET', '/api/admin/notifications', undefined, adminC);
+    const secret = nfCfg.json.settings.notify_max_webhook_secret;
+    ok(secret && secret.length >= 16, 'Секрет вебхука MAX сгенерирован');
+    const link = await req('POST', '/api/client/max/link', undefined, smsC);
+    ok(link.status === 200 && /^[A-F0-9]{6}$/.test(link.json.code || '') && link.json.bot_link === 'https://max.ru/demo-bot', 'Код привязки MAX выдан с ссылкой на бота');
+    const wh = await req('POST', `/api/integrations/max/${secret}/webhook`, { update_type: 'message_created', payload: { message: { sender: { user_id: 777 }, text: '/start ' + link.json.code } } });
+    ok(wh.status === 200 && wh.json.ok, 'Вебхук MAX подтвердил привязку');
+    const whBad = await req('POST', '/api/integrations/max/wrong-secret/webhook', { payload: { message: { sender: { user_id: 1 }, text: '/start X' } } });
+    ok(whBad.status === 404, 'Вебхук с неверным секретом не отвечает (404)');
+    const maxSt = await req('GET', '/api/client/max/status', undefined, smsC);
+    ok(maxSt.json.linked && maxSt.json.maxUserId === '777', 'MAX привязан к кабинету клиента');
+
+    // --- уведомление клиенту о заказе: канал auto (MAX приоритетнее SMS), честный статус ---
+    const svc = (await req('GET', '/api/public')).json.services[0]; // 30 мин
+    const farDay = addDaysISO(today, 29); // дата без графика и заказов (в горизонте 30 дней)
+    const book = await req('POST', '/api/bookings', { name: 'Смс Клиент', useProfile: true, serviceId: svc.id, date: farDay, time: '10:00' }, smsC);
+    ok(book.status === 201 && book.json.booking.user_id === smsLogin.json.user.id, 'Клиент из SMS-кабинета записался через сайт', `статус ${book.status}: ${JSON.stringify(book.json).slice(0, 200)}`);
+    const nf1 = await req('GET', '/api/admin/notifications', undefined, adminC);
+    const autoRow = nf1.json.rows.find(r => r.channel === 'auto' && String(r.related_id) === String(book.json.booking.id));
+    ok(Boolean(autoRow) && autoRow.target_user_id === smsLogin.json.user.id, 'Уведомление о записи поставлено в очередь (auto: MAX, иначе SMS)');
+    const drain = await req('POST', '/api/admin/notifications/drain', undefined, adminC);
+    ok(drain.status === 200 && drain.json.summary.no_provider >= 1, `Очередь обработана: без провайдера ${drain.json.summary.no_provider}, ошибок ${drain.json.summary.failed}`);
+    const nf2 = await req('GET', '/api/admin/notifications', undefined, adminC);
+    const autoRow2 = nf2.json.rows.find(r => r.channel === 'auto' && String(r.related_id) === String(book.json.booking.id));
+    ok(autoRow2 && autoRow2.status === 'no_provider' && /MAX|SMS/i.test(autoRow2.error || ''),
+      `Честный статус уведомления: «${(autoRow2?.error || '').slice(0, 70)}»`);
+
+    // --- мастер: детали заказа и редактирование (услуги/время) ---
+    const ordDay = addDaysISO(today, 28);
+    const ord = await req('POST', '/api/master/bookings', { channel: 'phone', name: 'Редакт Клиент', phone: '+79060000001', serviceId: svc.id, date: ordDay, time: '11:00' }, masterC);
+    ok(ord.status === 201, 'Мастер создал заказ для редактирования');
+    const ordId = ord.json.booking.id;
+    const det = await req('GET', `/api/master/orders/${ordId}`, undefined, masterC);
+    ok(det.status === 200 && det.json.booking.id === ordId && det.json.canEdit === true && det.json.transitions.includes('arrived'),
+      'Провал в заказ: детали, признак редактируемости и допустимые переходы статуса');
+    const editTime = await req('PUT', `/api/master/orders/${ordId}`, { time: '12:00' }, masterC);
+    ok(editTime.status === 200 && editTime.json.booking.start_time === '12:00' && editTime.json.booking.end_time === '12:30', 'Мастер изменил время записи');
+    const svc2 = (await req('GET', '/api/public')).json.services[1]; // «Монтаж и демонтаж шин», 60 мин
+    const editSvc = await req('PUT', `/api/master/orders/${ordId}`, { serviceId: svc2.id }, masterC);
+    ok(editSvc.status === 200 && editSvc.json.booking.service_id === svc2.id && editSvc.json.booking.end_time === '13:00' && editSvc.json.booking.price === svc2.price,
+      'Мастер изменил набор услуг: длительность, конец интервала и цена пересчитаны');
+    const editItems = await req('PUT', `/api/master/orders/${ordId}/items`, { items: [{ serviceId: svc.id, qty: 2 }] }, masterC);
+    ok(editItems.status === 200 && editItems.json.items.length === 1 && editItems.json.items[0].qty === 2, 'Мастер добавил дополнительные работы');
+    // конфликт при переносе на занятое время
+    await req('POST', '/api/master/bookings', { channel: 'walkin', name: 'Второй На Дату', phone: '+79060000002', serviceId: svc.id, date: ordDay, time: '14:00' }, masterC);
+    const editConflict = await req('PUT', `/api/master/orders/${ordId}`, { time: '14:00' }, masterC);
+    ok(editConflict.status === 409, 'Перенос на пересекающийся интервал отклонён (409)');
+    // чужой заказ недоступен
+    const alienGet = await req('GET', `/api/master/orders/${ordId}`, undefined, master2C);
+    ok(alienGet.status === 404, 'Мастер не видит чужой заказ (404)');
+    const alienPut = await req('PUT', `/api/master/orders/${ordId}`, { time: '15:00' }, master2C);
+    ok(alienPut.status === 404, 'Мастер не может редактировать чужой заказ (404)');
+    // итоговый статус не редактируется
+    await req('POST', `/api/master/orders/${ordId}/status`, { status: 'arrived' }, masterC);
+    const noshow = await req('POST', `/api/master/orders/${ordId}/status`, { status: 'no_show' }, masterC);
+    ok(noshow.status === 200, 'Мастер перевёл заказ в неявку');
+    const editTerminal = await req('PUT', `/api/master/orders/${ordId}`, { time: '15:00' }, masterC);
+    ok(editTerminal.status === 409, 'Заказ в итоговом статусе не редактируется (409)');
+  }
+
+  console.log('\n=== 7. Сохранение данных после перезапуска сервера ===');
   {
     await stopServer();
     startServer();

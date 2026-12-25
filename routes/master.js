@@ -4,8 +4,9 @@
 'use strict';
 const express = require('express');
 const sessions = require('../lib/sessions');
-const { db, logAction, effectiveRate, effectivePayment } = require('../db/database');
+const { db, logAction, effectiveRate, effectivePayment, getSettings, BUSY_STATUSES } = require('../db/database');
 const { queue } = require('../lib/notify');
+const { rescheduleBooking, hasPlannedMasters, scheduledMasters, assignMaster } = require('../lib/slots');
 const U = require('../lib/util');
 
 const router = express.Router();
@@ -70,19 +71,214 @@ router.post('/shift/open', U.wrap((req, res) => {
   res.status(201).json({ ok: true, shiftId: r.lastInsertRowid, startedAt });
 }));
 
-// Заказы мастера: своя смена + записи на сегодня для взятия в работу
+// Заказы мастера: своя смена + заказы, закреплённые за ним графиком,
+// + записи на сегодня для взятия в работу
 router.get('/orders', U.wrap((req, res) => {
   const shift = openShift(req.user.id);
   const today = U.todayStr();
   const orders = db.prepare(`
     SELECT bk.id, bk.date, bk.start_time, bk.end_time, bk.status, bk.client_name, bk.client_phone,
-           bk.vehicle, bk.comment, bk.price, bk.shift_id, sv.name service_name, sv.duration_min,
+           bk.vehicle, bk.comment, bk.price, bk.shift_id, bk.master_id, bk.source, sv.name service_name, sv.duration_min,
            (SELECT GROUP_CONCAT(oi.name || ' × ' || oi.qty, '; ') FROM order_items oi WHERE oi.booking_id=bk.id) items_text,
            (SELECT COALESCE(SUM(oi.price*oi.qty),0) FROM order_items oi WHERE oi.booking_id=bk.id) items_total
     FROM bookings bk JOIN services sv ON sv.id=bk.service_id
-    WHERE (bk.shift_id = ?) OR (bk.date = ? AND bk.status IN ('new','confirmed','arrived'))
-    ORDER BY bk.date DESC, bk.start_time DESC LIMIT 300`).all(shift ? shift.id : -1, today);
+    WHERE (bk.shift_id = ?) OR (bk.master_id = ?) OR (bk.date = ? AND bk.status IN ('new','confirmed','arrived'))
+    ORDER BY bk.date DESC, bk.start_time DESC LIMIT 300`).all(shift ? shift.id : -1, req.user.id, today);
   res.json({ shift: shift ? { id: shift.id, startedAt: shift.started_at } : null, summary: summary(shift), orders, today });
+}));
+
+// Мой график на ближайшие 14 дней (смены задаёт администратор)
+router.get('/schedule', U.wrap((req, res) => {
+  const today = U.todayStr();
+  const rows = db.prepare(`
+    SELECT date, start_time, end_time, is_day_off, note FROM master_schedule
+    WHERE master_id=? AND date>=? AND date<=? ORDER BY date`).all(req.user.id, today, U.addDays(today, 13));
+  res.json({ from: today, to: U.addDays(today, 13), entries: rows });
+}));
+
+// Мастер сам создаёт заказ (поступил по телефону или клиент пришёл лично).
+// Проверка занятости выполняется, требования слотов сайта (график/окна) не применяются —
+// мастер физически на месте и отвечает за приём.
+router.post('/bookings', U.wrap((req, res) => {
+  const b = req.body || {};
+  const service = db.prepare('SELECT * FROM services WHERE id=?').get(Number(b.serviceId));
+  if (!service) throw U.err(400, 'Выберите услугу');
+  const name = U.clean(b.name, 80);
+  if (name.length < 2) throw U.err(400, 'Укажите имя клиента');
+  const phone = U.normPhone(b.phone);
+  if (!phone) throw U.err(400, 'Некорректный телефон: +7 (XXX) XXX-XX-XX');
+  const channel = b.channel === 'walkin' ? 'walkin' : 'phone';
+  const date = String(b.date || '');
+  if (!U.validDate(date)) throw U.err(400, 'Некорректная дата');
+  const today = U.todayStr();
+  if (date < today) throw U.err(400, 'Дата заказа не может быть в прошлом');
+  if (date > U.addDays(today, Math.max(1, Number(getSettings().advance_days) || 30))) {
+    throw U.err(400, `Заказ возможен не дальше чем на ${getSettings().advance_days} дней вперёд`);
+  }
+  let startMin;
+  if (b.time) {
+    if (!U.validTime(b.time)) throw U.err(400, 'Некорректное время');
+    startMin = U.toMin(b.time);
+  } else {
+    startMin = Math.floor(U.nowMinutes() / 5) * 5; // «клиент в мастерской, прямо сейчас»
+  }
+  const endMin = startMin + service.duration_min;
+  if (endMin > 24 * 60) throw U.err(400, 'Заказ выходит за пределы суток — укажите другое время');
+  const conflict = db.prepare(`
+    SELECT id, start_time, end_time, client_name FROM bookings
+    WHERE date = ? AND status IN ('new','confirmed','arrived','in_progress')
+      AND start_time < ? AND end_time > ? LIMIT 1`)
+    .get(date, U.toTime(endMin), U.toTime(startMin));
+  if (conflict) {
+    throw U.err(409, `Интервал пересекается с заказом №${conflict.id} (${conflict.start_time}–${conflict.end_time}, ${conflict.client_name}). Выберите другое время.`);
+  }
+  // привязка к текущей смене — если заказ на сегодня и смена открыта;
+  // к смене из графика — если на дату запланирована смена этого мастера
+  const shift = openShift(req.user.id);
+  const shiftId = shift && date === today ? shift.id : null;
+  const sched = db.prepare(`
+    SELECT id FROM master_schedule
+    WHERE master_id=? AND date=? AND is_day_off=0 AND start_time<=? AND end_time>=?`)
+    .get(req.user.id, date, U.toTime(startMin), U.toTime(endMin));
+  const clientId = db.prepare("SELECT id FROM users WHERE role='client' AND phone=?").get(phone)?.id ?? null;
+  const tx = db.transaction(() => db.prepare(`
+    INSERT INTO bookings(user_id, client_name, client_phone, vehicle, service_id, date, start_time, end_time, duration_min, status, comment, price, source, created_by, shift_id, master_id, master_schedule_id)
+    VALUES(?,?,?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?)`)
+    .run(clientId, name, phone, U.clean(b.vehicle, 60), service.id, date, U.toTime(startMin), U.toTime(endMin), service.duration_min,
+      U.clean(b.comment, 500), service.price, channel, req.user.id, shiftId, req.user.id, sched?.id ?? null).lastInsertRowid);
+  const id = tx.immediate();
+  logAction(req.user.id, 'master', 'master_create_order', 'booking', id, { channel, date, time: U.toTime(startMin), client: name }, req.ip);
+  queue('email', 'booking_created', 'Новый заказ от мастера — Волжская 57', `Мастер ${req.user.name} создал заказ №${id} (${channel === 'phone' ? 'телефон' : 'лично'}): ${name}, ${U.fmtPhone(phone)}, ${date} ${U.toTime(startMin)}, ${service.name}.`, 'booking', id);
+  // уведомление клиенту: MAX, если привязан, иначе SMS (канал 'auto' выбирает сам)
+  queue('auto', 'booking_created', 'Запись в Волжская 57',
+    `Вы записаны: ${date} ${U.toTime(startMin)} — ${service.name}. Заказ №${id} у мастера ${req.user.name}. Отмена/перенос: в кабинете или по телефону.`,
+    'booking', id, { userId: clientId, phone });
+  const created = db.prepare(`
+    SELECT bk.*, sv.name service_name FROM bookings bk JOIN services sv ON sv.id=bk.service_id WHERE bk.id=?`).get(id);
+  res.status(201).json({ ok: true, booking: created, message: 'Заказ создан и закреплён за вами.' });
+}));
+
+// Заказы в смене мастера: провал в заказ (детали + допустимые переходы статуса)
+function ensureVisible(req, bk) {
+  const shift = openShift(req.user.id);
+  const mine = bk.master_id === req.user.id
+    || (shift && bk.shift_id === shift.id)
+    || (bk.date === U.todayStr() && ['new', 'confirmed', 'arrived'].includes(bk.status));
+  if (!mine) throw U.err(404, 'Заказ не найден в вашей смене');
+}
+
+router.get('/orders/:id', U.wrap((req, res) => {
+  const bk = db.prepare(`
+    SELECT bk.*, sv.name service_name, sv.duration_min, u.name master_name
+    FROM bookings bk JOIN services sv ON sv.id=bk.service_id LEFT JOIN users u ON u.id=bk.master_id
+    WHERE bk.id=?`).get(Number(req.params.id));
+  if (!bk) throw U.err(404, 'Заказ не найден');
+  ensureVisible(req, bk);
+  const items = db.prepare('SELECT id, service_id, name, price, qty FROM order_items WHERE booking_id=?').all(bk.id);
+  const terminal = ['done', 'cancelled_client', 'cancelled_admin', 'no_show'];
+  res.json({
+    booking: bk, items,
+    transitions: TRANSITIONS[bk.status] || [],
+    canEdit: !terminal.includes(bk.status),
+    canEditItems: ['new', 'confirmed', 'arrived', 'in_progress'].includes(bk.status)
+  });
+}));
+
+// Редактирование заказа (клиент изменил набор услуг или время записи).
+// Время/дата — через общую транзакцию слотов (проверка занятости и графика);
+// только услуга — пересчёт длительности, конца интервала и привязки к смене.
+router.put('/orders/:id', U.wrap((req, res) => {
+  const id = Number(req.params.id);
+  const bk = db.prepare('SELECT bk.* FROM bookings bk WHERE bk.id=?').get(id);
+  if (!bk) throw U.err(404, 'Заказ не найден');
+  ensureVisible(req, bk);
+  if (['done', 'cancelled_client', 'cancelled_admin', 'no_show'].includes(bk.status)) {
+    throw U.err(409, `Заказ в итоговом статусе «${RU(bk.status)}» не редактируется`);
+  }
+  const b = req.body || {};
+  const newDate = b.date !== undefined ? String(b.date) : bk.date;
+  const newTime = b.time !== undefined ? String(b.time) : bk.start_time;
+  const newService = b.serviceId !== undefined
+    ? db.prepare('SELECT * FROM services WHERE id=? AND active=1').get(Number(b.serviceId))
+    : db.prepare('SELECT * FROM services WHERE id=?').get(bk.service_id);
+  if (!newService) throw U.err(400, 'Услуга недоступна');
+  const vehicle = b.vehicle !== undefined ? U.clean(b.vehicle, 60) : bk.vehicle;
+  const comment = b.comment !== undefined ? U.clean(b.comment, 500) : bk.comment;
+  const name = b.name !== undefined ? U.clean(b.name, 80) : bk.client_name;
+  if (name.length < 2) throw U.err(400, 'Имя клиента не может быть пустым');
+  const dateChanged = newDate !== bk.date, timeChanged = newTime !== bk.start_time, svcChanged = newService.id !== bk.service_id;
+
+  if (dateChanged || timeChanged) {
+    rescheduleBooking(id, newDate, newTime, newService);
+    // слот мог быть перезакреплён графиком за другим мастером; если график никого
+    // не назначил (день без графика) — возвращаем заказ автору правки
+    const after = db.prepare('SELECT master_id FROM bookings WHERE id=?').get(id);
+    if (!after.master_id && bk.master_id === req.user.id) {
+      db.prepare('UPDATE bookings SET master_id=? WHERE id=?').run(req.user.id, id);
+    }
+  } else if (svcChanged) {
+    const startMin = U.toMin(bk.start_time), endMin = startMin + newService.duration_min;
+    if (endMin > 24 * 60) throw U.err(400, 'Услуга не помещается в сутки — измените время записи');
+    const conflict = db.prepare(`
+      SELECT id, start_time, end_time, client_name FROM bookings
+      WHERE date=? AND id != ? AND status IN (${BUSY_STATUSES.map(() => '?').join(',')})
+        AND start_time < ? AND end_time > ? LIMIT 1`)
+      .get(bk.date, id, ...BUSY_STATUSES, U.toTime(endMin), U.toTime(startMin));
+    if (conflict) {
+      throw U.err(409, `Услуга занимает до ${U.toTime(endMin)} и пересекается с заказом №${conflict.id} (${conflict.start_time}–${conflict.end_time}, ${conflict.client_name}). Измените время записи.`);
+    }
+    if (hasPlannedMasters(bk.date) && !scheduledMasters(bk.date).some(ms => startMin >= ms.s && endMin <= ms.e)) {
+      throw U.err(409, 'Услуга не помещается в запланированную смену мастера. Измените время записи или обратитесь к администратору для правки графика.');
+    }
+    const assigned = assignMaster(bk.date, startMin, endMin);
+    db.prepare(`UPDATE bookings SET service_id=?, price=?, duration_min=?, end_time=?, master_id=?, master_schedule_id=?, updated_at=datetime('now') WHERE id=?`)
+      .run(newService.id, newService.price, newService.duration_min, U.toTime(endMin),
+        assigned.masterId ?? bk.master_id, assigned.scheduleId ?? bk.master_schedule_id, id);
+  }
+  db.prepare("UPDATE bookings SET vehicle=?, comment=?, client_name=?, updated_at=datetime('now') WHERE id=?")
+    .run(vehicle, comment, name, id);
+  logAction(req.user.id, 'master', 'order_edit', 'booking', id, {
+    was: `${bk.date} ${bk.start_time} ${bk.service_id}`, now: `${newDate} ${newTime} ${newService.id}`
+  }, req.ip);
+  if (dateChanged || timeChanged || svcChanged) {
+    const upd = db.prepare('SELECT bk.*, sv.name service_name FROM bookings bk JOIN services sv ON sv.id=bk.service_id WHERE bk.id=?').get(id);
+    queue('auto', 'booking_updated', 'Изменение записи — Волжская 57',
+      `Ваша запись №${id} изменена: ${upd.date} ${upd.start_time}, ${upd.service_name}. Если это ошибка — позвоните нам.`,
+      'booking', id, { userId: bk.user_id, phone: bk.client_phone });
+  }
+  const updated = db.prepare(`
+    SELECT bk.*, sv.name service_name, sv.duration_min FROM bookings bk JOIN services sv ON sv.id=bk.service_id WHERE bk.id=?`).get(id);
+  res.json({ ok: true, booking: updated, items: db.prepare('SELECT id, service_id, name, price, qty FROM order_items WHERE booking_id=?').all(id) });
+}));
+
+// Состав дополнительно выполненных работ (до завершения заказа; при завершении
+// мастер подтверждает итоговый состав — он и попадает в отчёт и финансы)
+router.put('/orders/:id/items', U.wrap((req, res) => {
+  const id = Number(req.params.id);
+  const bk = db.prepare('SELECT * FROM bookings WHERE id=?').get(id);
+  if (!bk) throw U.err(404, 'Заказ не найден');
+  ensureVisible(req, bk);
+  if (!['new', 'confirmed', 'arrived', 'in_progress'].includes(bk.status)) {
+    throw U.err(409, 'Состав работ меняется только у заказа в работе; у завершённого он зафиксирован отчётом смены');
+  }
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (items.length > 50) throw U.err(400, 'Слишком много позиций');
+  const tx = db.transaction(() => {
+    const prepared = [];
+    for (const it of items) {
+      const svc = db.prepare('SELECT * FROM services WHERE id=?').get(Number(it.serviceId));
+      if (!svc) throw U.err(400, 'Услуга из списка не найдена');
+      const qty = Math.max(1, Math.min(50, Number(it.qty) || 1));
+      prepared.push({ serviceId: svc.id, name: svc.name, price: svc.price, qty });
+    }
+    db.prepare('DELETE FROM order_items WHERE booking_id=?').run(id);
+    const ins = db.prepare('INSERT INTO order_items(booking_id,service_id,name,price,qty) VALUES(?,?,?,?,?)');
+    for (const p of prepared) ins.run(id, p.serviceId, p.name, p.price, p.qty);
+    return prepared;
+  });
+  const prepared = tx.immediate();
+  logAction(req.user.id, 'master', 'order_items_edit', 'booking', id, { count: prepared.length }, req.ip);
+  res.json({ ok: true, items: db.prepare('SELECT id, service_id, name, price, qty FROM order_items WHERE booking_id=?').all(id) });
 }));
 
 // Смена статуса заказа в рамках полномочий мастера

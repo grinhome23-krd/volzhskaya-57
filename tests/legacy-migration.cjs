@@ -57,10 +57,14 @@ const ok = (cond, name, extra = '') => {
 
 // ---------- 2. Запуск нового кода: миграция должна пройти ----------
 process.env.DATA_DIR = DATA_DIR;
-console.log('\nЗапуск миграции v1...');
+console.log('\nЗапуск миграций v1+v2+v3...');
 const { db, getSettings } = require('../db/database');
 const ver = db.pragma('user_version', { simple: true });
-ok(ver === 1, `Миграция применилась (user_version=${ver})`);
+ok(ver === 3, `Миграции применились (user_version=${ver}, ожидается 3)`);
+// таблицы и колонки v3 на месте
+const v3ready = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_codes'").get()
+  && db.prepare("SELECT COUNT(*) n FROM pragma_table_info('users') WHERE name IN ('oauth_provider','oauth_id','max_user_id')").get().n === 3;
+ok(v3ready, 'Схема v3: auth_codes + oauth/max-колонки users');
 
 // ---------- 3. Проверки переноса ----------
 const svcCount = db.prepare('SELECT COUNT(*) n FROM services').get().n;
@@ -104,7 +108,7 @@ delete require.cache[require.resolve('../db/database')];
 try {
   const db2 = require('../db/database');
   const ver2 = db2.db.pragma('user_version', { simple: true });
-  ok(ver2 === 1 && db2.db.prepare('SELECT COUNT(*) n FROM services').get().n === 8, 'Повторный запуск: миграция пропускается, данные целы');
+  ok(ver2 === 3 && db2.db.prepare('SELECT COUNT(*) n FROM services').get().n === 8, 'Повторный запуск: миграция пропускается, данные целы');
 } catch (e) {
   ok(false, 'Повторный запуск прошёл без ошибок', e.message);
 }

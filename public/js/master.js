@@ -50,7 +50,73 @@ async function refresh() {
   renderFinance(data.summary);
   renderActions(data);
   renderOrders(data);
+  loadSchedule();
   loadHistory();
+}
+
+el('newOrder').addEventListener('click', () => newOrderModal());
+
+/* ---------- Мой график (смены задаёт администратор) ---------- */
+const addDaysM = (ds, n) => { const [y, m, d] = ds.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+async function loadSchedule() {
+  const box = el('mySchedule');
+  try {
+    const d = await api('/api/master/schedule');
+    const byDate = Object.fromEntries(d.entries.map(e => [e.date, e]));
+    const chips = [...Array(14)].map((_, i) => addDaysM(d.from, i)).map(ds => {
+      const e = byDate[ds];
+      const [, mm, dd] = ds.split('-');
+      const label = `${WD[new Date(ds + 'T00:00:00Z').getUTCDay()]} ${Number(dd)}.${mm}`;
+      const isToday = ds === d.from;
+      if (e && !e.is_day_off) return `<span class="date-chip static acc${isToday ? ' selected' : ''}"><b>${label}</b><span>${e.start_time.slice(0, 5)}–${e.end_time.slice(0, 5)}${e.note ? ' · ' + esc(e.note) : ''}</span></span>`;
+      if (e) return `<span class="date-chip static off${isToday ? ' selected' : ''}"><b>${label}</b><span>выходной</span></span>`;
+      return `<span class="date-chip static${isToday ? ' selected' : ''}"><b>${label}</b><span>не задана</span></span>`;
+    }).join('');
+    box.innerHTML = chips + `<span class="muted small" style="align-self:center;max-width:280px">Смены задаёт администратор. В запланированную смену заказы закрепляются за вами автоматически.</span>`;
+  } catch {
+    box.innerHTML = `<p class="muted">График временно недоступен.</p>`;
+  }
+}
+
+/* ---------- Создание заказа мастером (телефон / лично) ---------- */
+async function newOrderModal() {
+  let services;
+  try { services = (await api('/api/public')).services; }
+  catch { services = []; }
+  const today = todayStr();
+  const m = openModal(`
+    <h3>Новый заказ</h3>
+    <p class="modal-sub">Заказ, поступивший по телефону или от клиента в мастерской. Он сразу закрепляется за вами; проверяется занятость поста.</p>
+    <div class="form-grid one">
+      <label class="field">Источник заказа<select id="noChan"><option value="phone">📞 Заказ по телефону</option><option value="walkin">🚗 Клиент пришёл лично</option></select></label>
+      <label class="field">Услуга<select id="noSvc">${services.map(s => `<option value="${s.id}">${esc(s.name)} — ${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)} · ~${s.duration_min} мин</option>`).join('')}</select></label>
+      <label class="field">Дата<input type="date" id="noDate" value="${today}" min="${today}"></label>
+      <label class="field">Время (пусто = «сейчас»)<input type="time" id="noTime" step="300"></label>
+      <label class="field">Имя клиента<input id="noName" maxlength="80"></label>
+      <label class="field">Телефон<input id="noPhone" inputmode="tel" maxlength="20" placeholder="+7 (___) ___-__-__"></label>
+      <label class="field">Авто<input id="noVehicle" maxlength="60"></label>
+      <label class="field">Комментарий<textarea id="noComment" rows="2" maxlength="500"></textarea></label>
+    </div>
+    <p class="form-error" id="noErr"></p>
+    <div class="btn-row mt"><button class="btn primary" id="noOk">Создать заказ</button></div>`);
+  initPhoneMask(m.el.querySelector('#noPhone'));
+  m.el.querySelector('#noOk').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/master/bookings', { method: 'POST', body: {
+        channel: m.el.querySelector('#noChan').value,
+        serviceId: Number(m.el.querySelector('#noSvc').value),
+        date: m.el.querySelector('#noDate').value,
+        time: m.el.querySelector('#noTime').value.slice(0, 5),
+        name: m.el.querySelector('#noName').value.trim(),
+        phone: m.el.querySelector('#noPhone').value.trim(),
+        vehicle: m.el.querySelector('#noVehicle').value.trim(),
+        comment: m.el.querySelector('#noComment').value.trim()
+      } });
+      m.close();
+      toast(`Заказ №${r.booking.id} создан. ${r.message}`);
+      refresh();
+    } catch (e) { m.el.querySelector('#noErr').textContent = e.message; }
+  });
 }
 
 /* ---------- Шапка и карточка смены ---------- */
@@ -116,7 +182,7 @@ function renderOrders(data) {
     const canComplete = o.status === 'in_progress';
     return `
     <div class="order-row">
-      <div class="o-head">
+      <div class="o-head" data-open="${o.id}" style="cursor:pointer" title="Открыть детали заказа">
         <div>
           <div class="o-title">№${o.id} · ${esc(o.client_name)}</div>
           <div class="o-meta">
@@ -125,6 +191,7 @@ function renderOrders(data) {
             <span>💰 ${o.items_total ? money(o.items_total) : `${money(o.price)}`}</span>
             <span>📞 ${fmtPhone(o.client_phone)}</span>
             ${o.vehicle ? `<span>🚗 ${esc(o.vehicle)}</span>` : ''}
+            <span>${sourceTag(o.source)}</span>
           </div>
         </div>
         <div class="btn-row">${statusBadge(o.status)}</div>
@@ -132,6 +199,7 @@ function renderOrders(data) {
       ${o.items_text ? `<div class="o-comment">Выполнено: ${esc(o.items_text)}</div>` : ''}
       ${o.comment ? `<div class="o-comment">Комментарий клиента: ${esc(o.comment)}</div>` : ''}
       <div class="order-actions">
+        <button class="btn ghost small" data-details="${o.id}">Детали заказа</button>
         ${canArrive && o.date === data.today ? `<button class="btn ghost small" data-arrive="${o.id}">Клиент прибыл</button>` : ''}
         ${canStart ? `<button class="btn primary small" data-start="${o.id}">▶ Взять в работу</button>` : ''}
         ${canComplete ? `<button class="btn primary small" data-complete="${o.id}">✓ Завершить заказ</button>` : ''}
@@ -139,6 +207,7 @@ function renderOrders(data) {
       </div>
     </div>`;
   }).join('');
+  box.querySelectorAll('[data-open], [data-details]').forEach(b => b.addEventListener('click', () => orderDetailsModal(Number(b.dataset.open ?? b.dataset.details))));
   box.querySelectorAll('[data-arrive]').forEach(b => b.addEventListener('click', () => setStatus(Number(b.dataset.arrive), 'arrived')));
   box.querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => setStatus(Number(b.dataset.start), 'in_progress')));
   box.querySelectorAll('[data-noshow]').forEach(b => b.addEventListener('click', async () => {
@@ -197,6 +266,109 @@ async function completeModal(id) {
       refresh();
     } catch (e) { m.el.querySelector('#mErr').textContent = e.message; }
   });
+}
+
+/* ---------- Детали заказа: редактирование услуг/времени, состав работ, статусы ---------- */
+async function orderDetailsModal(id, keepOpen) {
+  let d, services = [];
+  try {
+    [d] = await Promise.all([api(`/api/master/orders/${id}`)]);
+    try { services = (await api('/api/public')).services; } catch { /* услуги не критичны */ }
+  } catch (e) { toast(e.message, 'err'); return; }
+  const bk = d.booking;
+  const ru = s => STATUS[s]?.ru || s;
+  const editable = d.canEdit;
+  const itemsHtml = d.items.length
+    ? d.items.map(i => `<div class="flex-between" style="padding:6px 0;border-bottom:1px dashed var(--line)">
+        <span>${esc(i.name)} × ${i.qty}</span>
+        <span class="btn-row"><b>${money(i.price * i.qty)}</b>
+        ${d.canEditItems && services.length ? `<button class="btn ghost small" data-rmitem="${i.id}">×</button>` : ''}</span></div>`).join('')
+    : `<p class="muted small">Дополнительные работы не добавлены. Основная услуга — «${esc(bk.service_name)}».</p>`;
+  const m = openModal(`
+    <h3>Заказ №${bk.id} ${statusBadge(bk.status)}</h3>
+    <p class="modal-sub">${sourceTag(bk.source)} · создан ${fmtDT(bk.created_at)}${bk.master_name ? ' · мастер: ' + esc(bk.master_name) : ''}</p>
+
+    <div class="money-lines" style="margin-bottom:14px">
+      <div class="money-line"><span>Клиент</span><span class="val">${esc(bk.client_name)} · ${fmtPhone(bk.client_phone)}</span></div>
+      <div class="money-line"><span>Время</span><span class="val">${fmtDate(bk.date)}, ${bk.start_time}–${bk.end_time}</span></div>
+      <div class="money-line"><span>Услуга</span><span class="val">${esc(bk.service_name)} · ${money(bk.price)}</span></div>
+      ${bk.vehicle ? `<div class="money-line"><span>Авто</span><span class="val">${esc(bk.vehicle)}</span></div>` : ''}
+      ${bk.comment ? `<div class="money-line"><span>Комментарий</span><span class="val">${esc(bk.comment)}</span></div>` : ''}
+    </div>
+
+    ${editable ? `
+    <div class="eyebrow" style="margin-bottom:8px">Изменить запись (клиент передумал / опоздал)</div>
+    <div class="form-grid">
+      <label class="field">Услуга<select id="odSvc">${services.map(s => `<option value="${s.id}" ${s.id === bk.service_id ? 'selected' : ''}>${esc(s.name)} — ${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)} · ~${s.duration_min} мин</option>`).join('') || `<option value="${bk.service_id}">${esc(bk.service_name)}</option>`}</select></label>
+      <div class="filters">
+        <label class="field">Дата<input type="date" id="odDate" value="${bk.date}" min="${todayStr()}"></label>
+        <label class="field">Время<input type="time" id="odTime" value="${bk.start_time}" step="300"></label>
+      </div>
+      <label class="field">Авто<input id="odVehicle" maxlength="60" value="${esc(bk.vehicle)}"></label>
+      <label class="field">Комментарий<input id="odComment" maxlength="500" value="${esc(bk.comment)}"></label>
+    </div>
+    <div class="btn-row mt"><button class="btn primary small" id="odSave">Сохранить изменения</button></div>
+    <p class="muted small">При изменении времени проверяется занятость поста и график мастеров; заказ останется закреплён за вами, если график не назначит другой смены.</p>` : `<p class="muted small">Заказ в итоговом статусе — редактирование недоступно.</p>`}
+
+    <div class="eyebrow" style="margin:16px 0 8px">Дополнительные работы${d.canEditItems && services.length ? ' (можно менять до завершения)' : ''}</div>
+    <div id="odItems">${itemsHtml}</div>
+    ${d.canEditItems && services.length ? `
+    <div class="filters mt">
+      <label class="field">Добавить работу<select id="odNewItem">${services.map(s => `<option value="${s.id}">${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
+      <label class="field">Кол-во<input type="number" id="odNewQty" min="1" max="50" value="1" style="width:80px"></label>
+      <button class="btn ghost small" id="odAddItem" style="align-self:flex-end">+ Добавить</button>
+    </div>` : ''}
+
+    <div class="eyebrow" style="margin:16px 0 8px">Статус</div>
+    <div class="btn-row" id="odTransitions">
+      ${d.transitions.length ? d.transitions.map(s => `<button class="btn ${s === 'in_progress' ? 'primary' : 'ghost'} small" data-tr="${s}">${ru(s)}</button>`).join('') : `<p class="muted small">${bk.status === 'in_progress' ? 'Завершение — через «Завершить заказ»: подтверждение состава работ попадёт в отчёт смены.' : 'Итоговый статус — переходы недоступны.'}</p>`}
+      ${bk.status === 'in_progress' ? `<button class="btn primary small" data-complete="${bk.id}">✓ Завершить заказ</button>` : ''}
+    </div>
+    <p class="form-error" id="odErr"></p>`, { wide: true });
+
+  const refreshModal = () => { m.close(); orderDetailsModal(id, true); refresh(); };
+  if (editable) m.el.querySelector('#odSave').addEventListener('click', async () => {
+    try {
+      await api(`/api/master/orders/${id}`, { method: 'PUT', body: {
+        serviceId: Number(m.el.querySelector('#odSvc')?.value || bk.service_id),
+        date: m.el.querySelector('#odDate')?.value || bk.date,
+        time: m.el.querySelector('#odTime')?.value.slice(0, 5) || bk.start_time,
+        vehicle: m.el.querySelector('#odVehicle')?.value.trim() ?? '',
+        comment: m.el.querySelector('#odComment')?.value.trim() ?? ''
+      } });
+      toast('Заказ обновлён. Клиенту отправлено уведомление об изменении.');
+      refreshModal();
+    } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
+  });
+  m.el.querySelectorAll('[data-rmitem]').forEach(b => b.addEventListener('click', async () => {
+    try {
+      const rest = d.items.filter(i => i.id !== Number(b.dataset.rmitem)).map(i => ({ serviceId: i.service_id, qty: i.qty }));
+      await api(`/api/master/orders/${id}/items`, { method: 'PUT', body: { items: rest } });
+      toast('Работа убрана из заказа');
+      refreshModal();
+    } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
+  }));
+  const addBtn = m.el.querySelector('#odAddItem');
+  if (addBtn) addBtn.addEventListener('click', async () => {
+    try {
+      const sid = Number(m.el.querySelector('#odNewItem').value);
+      const qty = Math.max(1, Number(m.el.querySelector('#odNewQty').value) || 1);
+      const rest = d.items.map(i => ({ serviceId: i.service_id, qty: i.qty }));
+      rest.push({ serviceId: sid, qty });
+      await api(`/api/master/orders/${id}/items`, { method: 'PUT', body: { items: rest } });
+      toast('Работа добавлена в заказ');
+      refreshModal();
+    } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
+  });
+  m.el.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/master/orders/${id}/status`, { method: 'POST', body: { status: b.dataset.tr } });
+      toast('Статус обновлён: ' + (STATUS[b.dataset.tr]?.ru || b.dataset.tr));
+      refreshModal();
+    } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
+  }));
+  const compBtn = m.el.querySelector('[data-complete]');
+  if (compBtn) compBtn.addEventListener('click', () => { m.close(); completeModal(id); });
 }
 
 /* ---------- Смена ---------- */

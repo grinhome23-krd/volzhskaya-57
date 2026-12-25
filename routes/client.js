@@ -78,4 +78,41 @@ function ruStatus(s) {
   return { new: 'Новая', confirmed: 'Подтверждена', arrived: 'Клиент прибыл', in_progress: 'В работе', done: 'Выполнена', cancelled_client: 'Отменена клиентом', cancelled_admin: 'Отменена администратором', no_show: 'Неявка' }[s] || s;
 }
 
+// ------------------------------------------------------------- Привязка мессенджера MAX
+// Клиент получает одноразовый код и отправляет его боту MAX (/start КОД);
+// вебхук бота (routes/integrations.js) подтверждает привязку. Уведомления о заказах
+// после привязки уходят в MAX, до привязки — SMS на номер телефона.
+router.get('/max/status', U.wrap((req, res) => {
+  const u = db.prepare('SELECT max_user_id FROM users WHERE id=?').get(req.user.id);
+  res.json({ linked: Boolean(u?.max_user_id), maxUserId: u?.max_user_id || '' });
+}));
+
+router.post('/max/link', U.wrap((req, res) => {
+  const s = db.prepare("SELECT value FROM settings WHERE key='notify_max_enabled'").get();
+  const botLink = db.prepare("SELECT value FROM settings WHERE key='notify_max_bot_link'").get()?.value || '';
+  if (!s || s.value !== '1') {
+    throw U.err(503, 'Уведомления в MAX пока не подключены — администратор не настроил бота. Уведомления придут по SMS.');
+  }
+  const crypto = require('crypto');
+  const code = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6); // 6 символов A-Z0-9-подобных
+  db.prepare("DELETE FROM auth_codes WHERE user_id=? AND purpose='max_link'").run(req.user.id);
+  db.prepare(`INSERT INTO auth_codes(phone, code_hash, purpose, user_id, expires_at)
+    VALUES(?,?, 'max_link', ?, datetime('now', '+15 minutes'))`)
+    .run(req.user.phone, require('crypto').createHash('sha256').update(code + '|' + (process.env.SESSION_SECRET || 'v57')).digest('hex'), req.user.id);
+  logAction(req.user.id, 'client', 'max_link_code', 'user', req.user.id, {}, req.ip);
+  res.json({
+    ok: true, code, expires_in: 15 * 60,
+    bot_link: botLink || null,
+    deep_link: botLink ? botLink + (botLink.includes('?') ? '&' : '?') + 'start=' + code : null,
+    message: 'Откройте бота MAX и отправьте команду: /start ' + code
+  });
+}));
+
+router.post('/max/unlink', U.wrap((req, res) => {
+  db.prepare('UPDATE users SET max_user_id=? WHERE id=?').run('', req.user.id);
+  logAction(req.user.id, 'client', 'max_unlink', 'user', req.user.id, {}, req.ip);
+  res.json({ ok: true });
+}));
+
 module.exports = router;
+

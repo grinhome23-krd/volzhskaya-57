@@ -54,6 +54,10 @@ router.post('/bookings', U.wrap((req, res) => {
   const id = createBookingTx(data);
   logAction(req.user?.id ?? null, req.user?.role || 'guest', 'create_booking', 'booking', id, { date: data.date, time: data.time, service: service.name }, req.ip);
   queue('email', 'booking_created', 'Новая запись на Волжская 57', `Новая запись №${id}: ${name}, ${U.fmtPhone(phone)}, ${data.date} ${data.time}, ${service.name}`, 'booking', id);
+  // уведомление клиенту: MAX, если привязан, иначе SMS на номер заказа
+  queue('auto', 'booking_created', 'Запись в Волжская 57',
+    `Вы записаны: ${data.date} ${data.time} — ${service.name}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
+    'booking', id, { userId: data.user_id ?? null, phone });
   const created = db.prepare(`
     SELECT bk.*, sv.name service_name FROM bookings bk JOIN services sv ON sv.id=bk.service_id WHERE bk.id=?`).get(id);
   res.status(201).json({ ok: true, booking: created, message: 'Запись создана. Оплата на месте — наличными.' });

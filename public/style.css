@@ -306,3 +306,21 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px;min-width:640px}
 .tab-switch{display:flex;gap:6px;background:var(--panel);padding:6px;border-radius:var(--radius-s);border:1px solid var(--line);margin-bottom:18px}
 .tab-switch button{flex:1;padding:10px;background:none;border:0;color:var(--muted);font:700 13px Manrope;border-radius:8px;cursor:pointer}
 .tab-switch button.active{background:var(--accent);color:var(--on-accent)}
+
+/* ---------- График мастеров ---------- */
+.msched td,.msched th{text-align:center;vertical-align:middle}
+.msched td:first-child,.msched th:first-child{text-align:left}
+.msched-th.today{color:var(--accent)}
+.msched-cell{cursor:pointer;min-width:86px;transition:background .15s}
+.msched-cell:hover{background:var(--input)}
+.msched-cell:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.msched-cell.work{background:rgba(255,212,0,.05)}
+.msched-cell.off{background:rgba(255,107,97,.06)}
+.msched-cell.today{box-shadow:inset 0 0 0 1px rgba(255,212,0,.35)}
+.msched-inactive td{opacity:.55}
+
+/* ---------- Чипы графика мастера (статичные) ---------- */
+.date-chip.static{cursor:default}
+.date-chip.static span{color:var(--muted);font-size:11px}
+.date-chip.static.acc span{color:var(--accent)}
+.date-chip.static.off span{color:var(--danger)}

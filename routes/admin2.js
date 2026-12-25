@@ -277,16 +277,21 @@ router.get('/notifications', U.wrap((req, res) => {
 }));
 
 router.put('/notifications/settings', U.wrap((req, res) => {
-  const allowed = ['notify_email_enabled', 'notify_email_host', 'notify_email_port', 'notify_email_user', 'notify_email_pass', 'notify_email_from', 'notify_email_to', 'notify_telegram_enabled', 'notify_telegram_token', 'notify_telegram_chat'];
+  const allowed = ['notify_email_enabled', 'notify_email_host', 'notify_email_port', 'notify_email_user', 'notify_email_pass', 'notify_email_from', 'notify_email_to', 'notify_telegram_enabled', 'notify_telegram_token', 'notify_telegram_chat', 'notify_sms_enabled', 'notify_sms_provider', 'notify_sms_api_key', 'notify_sms_login', 'notify_sms_sender', 'notify_sms_test_phone', 'notify_max_enabled', 'notify_max_token', 'notify_max_test_user_id', 'notify_max_bot_link'];
   for (const k of allowed) {
     if (req.body?.[k] !== undefined) {
       let v = String(req.body[k]);
-      if (k === 'notify_email_enabled' || k === 'notify_telegram_enabled') v = (v === '1' || v === 'true' || v === true) ? '1' : '0';
+      if (k.endsWith('_enabled')) v = (v === '1' || v === 'true' || v === true) ? '1' : '0';
+      if (k === 'notify_sms_provider' && !['smsru', 'smsc'].includes(v)) throw U.err(400, 'Провайдер SMS: smsru или smsc');
       if (v.length > 300) throw U.err(400, 'Значение слишком длинное');
       setSetting.run(k, v);
     }
   }
-  logAction(req.user.id, 'admin', 'notification_settings', 'settings', '', { channels: ['email', 'telegram'] }, req.ip);
+  // секрет вебхука MAX: генерируется один раз, не редактируется через форму
+  if (!getSettings().notify_max_webhook_secret) {
+    setSetting.run('notify_max_webhook_secret', require('crypto').randomBytes(12).toString('hex'));
+  }
+  logAction(req.user.id, 'admin', 'notification_settings', 'settings', '', { channels: ['email', 'telegram', 'sms', 'max'] }, req.ip);
   res.json({ ok: true, channels: notify.channelStatus() });
 }));
 

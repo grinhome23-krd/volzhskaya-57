@@ -82,7 +82,7 @@ A.sections.dashboard = async box => {
     <div class="panel">
       <div class="eyebrow">Последние записи</div>
       ${d.lastBookings.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Услуга</th><th>Источник</th><th>Статус</th></tr></thead><tbody>
-        ${d.lastBookings.map(b => `<tr><td>${b.id}</td><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.client_name)}</td><td>${esc(b.service_name)}</td><td><span class="tag ${b.source === 'admin' ? 'acc' : ''}">${b.source === 'admin' ? 'админ' : 'сайт'}</span></td><td>${statusBadge(b.status)}</td></tr>`).join('')}
+        ${d.lastBookings.map(b => `<tr><td>${b.id}</td><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.client_name)}</td><td>${esc(b.service_name)}</td><td>${sourceTag(b.source)}</td><td>${statusBadge(b.status)}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Записей пока нет</p>'}
     </div>`;
 };
@@ -124,7 +124,7 @@ A.sections.bookings = async box => {
           <td>${esc(b.service_name)}</td>
           <td class="num">${money(b.items_total || b.price)}</td>
           <td>${b.master_name ? esc(b.master_name) : '<span class="muted">—</span>'}</td>
-          <td><span class="tag ${b.source === 'admin' ? 'acc' : ''}">${b.source === 'admin' ? 'админ' : 'сайт'}</span></td>
+          <td><span class="tag ${b.source === 'site' ? '' : 'acc'}">${SOURCE_RU[b.source] || b.source}</span></td>
           <td>${statusBadge(b.status)}</td>
           <td>
             <div class="btn-row">
@@ -146,7 +146,7 @@ async function newBookingModal() {
   const pub = await loadPublic();
   const m = openModal(`
     <h3>Создать запись</h3>
-    <p class="modal-sub">Запись создаётся с проверкой занятости поста.</p>
+    <p class="modal-sub">Запись создаётся с проверкой занятости поста. Мастер закрепляется автоматически по графику смен (если на дату есть запланированные смены).</p>
     <div class="form-grid one">
       <label class="field">Услуга<select id="nSvc">${pub.services.map(s => `<option value="${s.id}" data-dur="${s.duration_min}">${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
       <label class="field">Дата<input type="date" id="nDate" min="${todayStr()}"></label>
@@ -159,6 +159,7 @@ async function newBookingModal() {
     </div>
     <p class="form-error" id="nErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="nOk">Создать</button></div>`);
+  initPhoneMask(m.el.querySelector('#nPhone'));
   const loadSlots = async () => {
     const date = m.el.querySelector('#nDate').value;
     const svcSel = m.el.querySelector('#nSvc');
@@ -201,7 +202,7 @@ async function editBookingModal(id) {
     <p class="modal-sub">Редактирование затронет журнал действий; изменение даты/времени проверяет занятость поста.</p>
     <div class="form-grid">
       <label class="field">Имя<input id="eName" value="${esc(b.client_name)}" maxlength="80"></label>
-      <label class="field">Телефон<input id="ePhone" value="${esc(fmtPhone(b.client_phone))}" maxlength="20"></label>
+      <label class="field">Телефон<input id="ePhone" value="${esc(fmtPhone(b.client_phone))}" inputmode="tel" maxlength="20"></label>
       <label class="field">Авто<input id="eVehicle" value="${esc(b.vehicle)}" maxlength="60"></label>
       <label class="field">Услуга<select id="eSvc">${pub.services.map(s => `<option value="${s.id}" ${s.id === b.service_id ? 'selected' : ''}>${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
       <label class="field">Дата<input type="date" id="eDate" value="${b.date}" min="${todayStr()}"></label>
@@ -211,6 +212,7 @@ async function editBookingModal(id) {
     ${b.items && b.items.length ? `<h4 class="mt">Выполненные услуги</h4>${b.items.map(i => `<div class="summary-row"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.price * i.qty)}</span></div>`).join('')}` : ''}
     <p class="form-error" id="eErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="eOk">Сохранить</button></div>`);
+  initPhoneMask(m.el.querySelector('#ePhone'));
   m.el.querySelector('#eOk').addEventListener('click', async () => {
     try {
       await api(`/api/admin/bookings/${id}`, { method: 'PUT', body: {
@@ -364,10 +366,11 @@ A.sections.clients = async box => {
         <h3>Клиент</h3>
         <div class="form-grid one">
           <label class="field">Имя<input id="cuName" value="${esc(b.dataset.name)}" maxlength="80"></label>
-          <label class="field">Телефон<input id="cuPhone" value="${esc(b.dataset.phone)}" maxlength="20"></label>
+          <label class="field">Телефон<input id="cuPhone" value="${esc(fmtPhone(b.dataset.phone))}" inputmode="tel" maxlength="20"></label>
         </div>
         <p class="form-error" id="cuErr"></p>
         <div class="btn-row mt"><button class="btn primary" id="cuOk">Сохранить</button></div>`);
+      initPhoneMask(m.el.querySelector('#cuPhone'));
       m.el.querySelector('#cuOk').addEventListener('click', async () => {
         try {
           await api(`/api/admin/clients/${id}`, { method: 'PUT', body: { name: m.el.querySelector('#cuName').value.trim(), phone: m.el.querySelector('#cuPhone').value.trim() } });
