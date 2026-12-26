@@ -59,13 +59,17 @@ A.route = route;
 /* ================================ ОБЗОР ================================ */
 A.sections.dashboard = async box => {
   const d = await api('/api/admin/dashboard');
+  const nb = d.nextBooking;
   box.innerHTML = `
-    <div class="cab-head"><h1>Обзор</h1><span class="muted small">Данные: ${fmtDate(d.today)}</span></div>
+    <div class="cab-head"><h1>Обзор</h1><span class="muted small">Показатели за ${fmtDate(d.today)} · время сервера МСК</span></div>
+    ${d.totalBookings === 0 ? `<div class="panel mb hint-box"><b>Записей пока нет.</b> Метрики «на сегодня» станут ненулевыми, когда появятся заказы с датой на сегодня. Создайте запись через сайт или кнопку «+ Создать запись» на вкладке «Записи», либо загрузите демонстрационные данные: <code>npm run demo-data</code>.</div>` : ''}
     <div class="cab-grid">
       <div class="kpi accent"><div class="kpi-label">Записей на сегодня</div><div class="kpi-value">${d.bookingsToday}</div><div class="kpi-sub">новых без ответа: ${d.newCount}</div></div>
-      <div class="kpi"><div class="kpi-label">Выполнено заказов сегодня</div><div class="kpi-value">${d.doneToday}</div></div>
-      <div class="kpi"><div class="kpi-label">Загрузка поста сегодня</div><div class="kpi-value acc">${d.postLoadPercent}%</div><div class="kpi-sub">${d.busyMinutes} из ${d.openMinutes} минут</div></div>
+      <div class="kpi"><div class="kpi-label">Выполнено заказов сегодня</div><div class="kpi-value">${d.doneToday}</div><div class="kpi-sub">выручка за сегодня: ${money(d.revenueToday)}</div></div>
+      <div class="kpi"><div class="kpi-label">Загрузка поста сегодня</div><div class="kpi-value acc">${d.postLoadPercent}%</div><div class="kpi-sub">${d.busyMinutes} из ${d.openMinutes} минут · вкл. выполненные</div></div>
       <div class="kpi"><div class="kpi-label">Выручка за месяц</div><div class="kpi-value">${money(d.monthRevenue)}</div><div class="kpi-sub">по выполненным заказам</div></div>
+      <div class="kpi"><div class="kpi-label">Записей в системе</div><div class="kpi-value">${d.totalBookings}</div><div class="kpi-sub">из них выполнено: ${d.totalDone}</div></div>
+      <div class="kpi"><div class="kpi-label">Ближайшая запись</div><div class="kpi-value ${nb ? 'acc' : ''}" style="${nb ? 'font-size:19px;line-height:1.3' : ''}">${nb ? fmtDateHuman(nb.date) + ', ' + nb.start_time : '—'}</div><div class="kpi-sub">${nb ? esc(nb.client_name) + ' · ' + esc(nb.service_name) : 'активных записей нет'}</div></div>
       <div class="kpi"><div class="kpi-label">Активных мастеров</div><div class="kpi-value">${d.masters}</div></div>
       <div class="kpi"><div class="kpi-label">Открытых смен</div><div class="kpi-value">${d.openShifts.length}</div></div>
     </div>

@@ -210,6 +210,13 @@ async function main() {
     const done2 = await req('POST', `/api/master/orders/${id2}/complete`, { items: [{ serviceId: svcB.id, qty: 1 }] }, masterC);
     ok(done2.status === 200 && done2.json.total === 8000, 'Второй заказ завершён (8000)');
 
+    // Обзор: метрики дня реагируют на выполненные заказы (в т.ч. занятость поста после завершения)
+    const dash = await req('GET', '/api/admin/dashboard', undefined, adminC);
+    ok(dash.status === 200 && dash.json.totalBookings >= 2 && dash.json.totalDone >= 2, 'Обзор: «записей в системе» и «выполнено» считаются по всем данным');
+    const ordToday = day === todayStr();
+    ok(!ordToday || (dash.json.doneToday >= 2 && dash.json.revenueToday >= 20000), 'Обзор: выполнено сегодня + выручка за сегодня считаются');
+    ok(!ordToday || (dash.json.busyMinutes >= 100 && dash.json.postLoadPercent > 0), `Обзор: занятость поста не обнуляется после выполнения (${dash.json?.busyMinutes} мин, ${dash.json?.postLoadPercent}%)`);
+
     // предварительный отчёт: 20000 / 8000 / 7000
     const prev = await req('GET', '/api/master/shift/preview', undefined, masterC);
     const t = prev.json.totals;

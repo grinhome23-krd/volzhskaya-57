@@ -17,12 +17,25 @@ router.get('/dashboard', U.wrap((req, res) => {
   const today = U.todayStr();
   const bookingsToday = db.prepare("SELECT COUNT(*) n FROM bookings WHERE date=? AND status NOT IN ('cancelled_client','cancelled_admin')").get(today).n;
   const doneToday = db.prepare("SELECT COUNT(*) n FROM bookings WHERE date=? AND status='done'").get(today).n;
+  const revenueToday = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE date=? AND status='done'").get(today).v;
   const w = dayWindow(today);
-  const busy = db.prepare(`SELECT start_time, end_time FROM bookings WHERE date=? AND status IN (${BUSY_STATUSES.map(() => '?').join(',')})`).all(today, ...BUSY_STATUSES)
+  // занятость поста за день: активные заказы + выполненные (пост физически работал это время);
+  // отменённые освобождают интервал, неявка — клиент не пришёл
+  const occupiedStatuses = [...BUSY_STATUSES, 'done'];
+  const busy = db.prepare(`SELECT start_time, end_time FROM bookings WHERE date=? AND status IN (${occupiedStatuses.map(() => '?').join(',')})`).all(today, ...occupiedStatuses)
     .reduce((a, b) => a + Math.max(0, U.toMin(b.end_time) - U.toMin(b.start_time)), 0);
   const openMin = Math.max(1, w.close - w.open);
   const monthFrom = today.slice(0, 8) + '01';
   const monthRevenue = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE status='done' AND date>=?").get(monthFrom).v;
+  const totalBookings = db.prepare('SELECT COUNT(*) n FROM bookings').get().n;
+  const totalDone = db.prepare("SELECT COUNT(*) n FROM bookings WHERE status='done'").get().n;
+  const nextBooking = db.prepare(`
+    SELECT bk.date, bk.start_time, bk.client_name, sv.name service_name
+    FROM bookings bk JOIN services sv ON sv.id=bk.service_id
+    WHERE bk.status IN ('new','confirmed','arrived','in_progress')
+      AND (bk.date > ? OR (bk.date = ? AND bk.start_time >= ?))
+    ORDER BY bk.date, bk.start_time LIMIT 1`)
+    .get(today, today, U.toTime(U.nowMinutes())) || null;
   const masters = db.prepare("SELECT COUNT(*) n FROM users WHERE role='master' AND is_active=1").get().n;
   const openShifts = db.prepare(`
     SELECT sh.id, sh.started_at, u.name master_name FROM shifts sh JOIN users u ON u.id=sh.master_id
@@ -36,7 +49,12 @@ router.get('/dashboard', U.wrap((req, res) => {
            (SELECT GROUP_CONCAT(oi.name, '; ') FROM order_items oi WHERE oi.booking_id=bk.id) items_text
     FROM bookings bk JOIN services sv ON sv.id=bk.service_id ORDER BY bk.created_at DESC, bk.id DESC LIMIT 10`).all();
   const newCount = db.prepare("SELECT COUNT(*) n FROM bookings WHERE status='new'").get().n;
-  res.json({ today, bookingsToday, doneToday, postLoadPercent: Math.round(busy / openMin * 100), busyMinutes: busy, openMinutes: openMin, monthRevenue, masters, openShifts, lastClosed, lastBookings, newCount });
+  res.json({
+    today, bookingsToday, doneToday, revenueToday,
+    postLoadPercent: Math.round(busy / openMin * 100), busyMinutes: busy, openMinutes: openMin,
+    monthRevenue, totalBookings, totalDone, nextBooking,
+    masters, openShifts, lastClosed, lastBookings, newCount
+  });
 }));
 
 // ------------------------------------------------------------- Аналитика
