@@ -16,8 +16,8 @@ const RU = s => ({ new: 'Новая', confirmed: 'Подтверждена', arr
 router.get('/dashboard', U.wrap((req, res) => {
   const today = U.todayStr();
   const bookingsToday = db.prepare("SELECT COUNT(*) n FROM bookings WHERE date=? AND status NOT IN ('cancelled_client','cancelled_admin')").get(today).n;
-  const doneToday = db.prepare("SELECT COUNT(*) n FROM bookings WHERE date=? AND status='done'").get(today).n;
-  const revenueToday = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE date=? AND status='done'").get(today).v;
+  const doneToday = db.prepare("SELECT COUNT(*) n FROM bookings WHERE status='done' AND COALESCE(done_date, date)=?").get(today).n;
+  const revenueToday = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE status='done' AND COALESCE(done_date, date)=?").get(today).v;
   const w = dayWindow(today);
   // занятость поста за день: активные заказы + выполненные (пост физически работал это время);
   // отменённые освобождают интервал, неявка — клиент не пришёл
@@ -26,7 +26,7 @@ router.get('/dashboard', U.wrap((req, res) => {
     .reduce((a, b) => a + Math.max(0, U.toMin(b.end_time) - U.toMin(b.start_time)), 0);
   const openMin = Math.max(1, w.close - w.open);
   const monthFrom = today.slice(0, 8) + '01';
-  const monthRevenue = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE status='done' AND date>=?").get(monthFrom).v;
+  const monthRevenue = db.prepare("SELECT COALESCE(SUM(price),0) v FROM bookings WHERE status='done' AND COALESCE(done_date, date)>=?").get(monthFrom).v;
   const totalBookings = db.prepare('SELECT COUNT(*) n FROM bookings').get().n;
   const totalDone = db.prepare("SELECT COUNT(*) n FROM bookings WHERE status='done'").get().n;
   const nextBooking = db.prepare(`
@@ -63,27 +63,33 @@ router.get('/analytics', U.wrap((req, res) => {
   const today = U.todayStr();
   const days = [7, 30, 90, 180].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   const from = U.addDays(today, -(days - 1));
-  const rows = db.prepare(`
-    SELECT date,
-           COUNT(*) AS orders,
-           SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done,
-           SUM(CASE WHEN status='done' THEN price ELSE 0 END) AS revenue
-    FROM bookings WHERE date>=? AND date<=? GROUP BY date`).all(from, today);
-  const byDate = Object.fromEntries(rows.map(r => [r.date, r]));
+  // заказы по дате записи (планируемый спрос)
+  const orderRows = db.prepare('SELECT date, COUNT(*) n FROM bookings WHERE date>=? AND date<=? GROUP BY date').all(from, today);
+  // доход и выполненные — по дню фактического выполнения (запись могла быть на будущую дату)
+  const revRows = db.prepare(`SELECT COALESCE(done_date, date) d, COUNT(*) n, COALESCE(SUM(price),0) v
+    FROM bookings WHERE status='done' AND COALESCE(done_date, date)>=? AND COALESCE(done_date, date)<=?
+    GROUP BY COALESCE(done_date, date)`).all(from, today);
+  const byDate = Object.fromEntries(orderRows.map(r => [r.date, { orders: r.n }]));
+  for (const r of revRows) {
+    const o = byDate[r.d] || (byDate[r.d] = {});
+    o.done = r.n; o.revenue = r.v;
+  }
   const series = [];
   for (let i = 0; i < days; i++) {
     const d = U.addDays(from, i);
-    const r = byDate[d];
-    series.push({ date: d, orders: r?.orders || 0, done: r?.done || 0, revenue: r?.revenue || 0 });
+    const r = byDate[d] || {};
+    series.push({ date: d, orders: r.orders || 0, done: r.done || 0, revenue: r.revenue || 0 });
   }
   const totals = series.reduce((a, x) => ({ orders: a.orders + x.orders, done: a.done + x.done, revenue: a.revenue + x.revenue }), { orders: 0, done: 0, revenue: 0 });
+  const future = db.prepare("SELECT COUNT(*) n, MIN(date) d FROM bookings WHERE date>? AND status IN ('new','confirmed','arrived','in_progress')").get(today);
   res.json({
     from, to: today, days, series, totals,
     avgCheck: totals.done ? Math.round(totals.revenue / totals.done) : 0,
+    futureBookings: future.n, nearestFuture: future.d,
     topServices: db.prepare(`
       SELECT oi.name, SUM(oi.qty) n, SUM(oi.price*oi.qty) sum
       FROM order_items oi JOIN bookings bk ON bk.id=oi.booking_id
-      WHERE bk.date>=? AND bk.date<=? AND bk.status='done'
+      WHERE bk.status='done' AND COALESCE(bk.done_date, bk.date)>=? AND COALESCE(bk.done_date, bk.date)<=?
       GROUP BY oi.name ORDER BY sum DESC LIMIT 5`).all(from, today)
   });
 }));

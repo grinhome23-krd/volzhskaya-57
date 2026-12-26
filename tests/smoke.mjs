@@ -261,6 +261,39 @@ async function main() {
     ok(adminByMaster.status === 403, 'Мастер не проходит в админ-API (403)');
   }
 
+  console.log('\n=== 3b. Запись на будущую дату, выполненная сегодня: доход в день выполнения ===');
+  {
+    const mc = await req('POST', '/api/admin/masters', { name: 'Фёдор Будущих', phone: '+79001234599', password: 'master-pw-f' }, adminC);
+    ok(mc.status === 201, 'Создан третий мастер');
+    const m3C = cookieOf(await req('POST', '/api/auth/login', { phone: '+79001234599', password: 'master-pw-f' }));
+    ok(m3C, 'Третий мастер вошёл');
+
+    const open = await req('POST', '/api/master/shift/open', undefined, m3C);
+    ok(open.status === 201, 'Третий мастер открыл смену');
+    const pub = (await req('GET', '/api/public')).json;
+    const svc = pub.services.find(s => s.name.includes('Снятие'));
+    const future = addDaysISO(todayStr(), 2);
+    const ord = await req('POST', '/api/master/bookings', { name: 'Вера Будущая', phone: '+79030009988', serviceIds: [svc.id], date: future, time: '11:00', channel: 'phone' }, m3C);
+    ok(ord.status === 201 && ord.json.booking.date === future, `Мастер создал запись на будущую дату ${future}`, `статус ${ord.status}: ${JSON.stringify(ord.json).slice(0, 220)}`);
+    // ещё одна активная запись на завтра — для проверки подсказки «записи на будущие даты»
+    const ord2 = await req('POST', '/api/master/bookings', { name: 'Ольга Активная', phone: '+79030007766', serviceIds: [svc.id], date: addDaysISO(todayStr(), 1), time: '12:00', channel: 'phone' }, m3C);
+    ok(ord2.status === 201, 'Вторая запись на завтра остаётся активной');
+    await req('POST', `/api/master/orders/${ord.json.booking.id}/status`, { status: 'arrived' }, m3C);
+    await req('POST', `/api/master/orders/${ord.json.booking.id}/status`, { status: 'in_progress' }, m3C);
+    const doneF = await req('POST', `/api/master/orders/${ord.json.booking.id}/complete`, { items: [{ serviceId: svc.id, qty: 1 }] }, m3C);
+    ok(doneF.status === 200, `Заказ выполнен сегодня, сумма ${doneF.json?.total} (запись была на ${future})`);
+
+    const dash = await req('GET', '/api/admin/dashboard', undefined, adminC);
+    ok(dash.json.doneToday >= 1 && dash.json.revenueToday >= (doneF.json.total || 0), 'Обзор: «выполнено сегодня» и «выручка за сегодня» считают по дню выполнения');
+    const an = await req('GET', '/api/admin/analytics?days=30', undefined, adminC);
+    const pt = an.json.series.find(s => s.date === todayStr());
+    ok(pt && pt.revenue >= (doneF.json.total || 0), `График: доход за сегодня ${pt?.revenue} ₽ виден, хотя запись была на ${future}`);
+    ok(an.json.futureBookings >= 1 && an.json.nearestFuture, `Аналитика отдаёт активные записи на будущие даты (${an.json.futureBookings}, ближайшая ${an.json.nearestFuture})`);
+
+    const cl = await req('POST', '/api/master/shift/close', undefined, m3C);
+    ok(cl.status === 200, 'Смена третьего мастера закрыта');
+  }
+
   console.log('\n=== 4. Администратор: записи, услуги, расписание, отчёты, оплата, уведомления ===');
   {
     const svc = (await req('GET', '/api/public')).json.services[0];
@@ -313,7 +346,7 @@ async function main() {
     // смены и отчёты
     const shifts = await req('GET', '/api/admin/shifts', undefined, adminC);
     ok(shifts.json.length >= 2, 'Администратор видит все смены');
-    const rep = await req('GET', `/api/admin/shifts/${shifts.json.find(s => s.status === 'closed').id}/report`, undefined, adminC);
+    const rep = await req('GET', `/api/admin/shifts/${shifts.json.find(s => s.status === 'closed' && s.master_name === 'Сергей Мастеров').id}/report`, undefined, adminC);
     ok(rep.status === 200 && rep.json.report.totals.ordersCount === 2, 'Отчёт закрытой смены с расшифровкой доступен администратору');
 
     // оплата

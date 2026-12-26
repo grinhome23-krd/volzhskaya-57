@@ -351,7 +351,7 @@ router.post('/orders/:id/complete', U.wrap((req, res) => {
     db.prepare('DELETE FROM order_items WHERE booking_id=?').run(id);
     const ins = db.prepare('INSERT INTO order_items(booking_id,service_id,name,price,qty) VALUES(?,?,?,?,?)');
     for (const p of prepared) ins.run(id, p.serviceId, p.name, p.price, p.qty);
-    db.prepare("UPDATE bookings SET status='done', price=?, updated_at=datetime('now') WHERE id=?").run(total, id);
+    db.prepare("UPDATE bookings SET status='done', done_date=?, price=?, updated_at=datetime('now') WHERE id=?").run(U.todayStr(), total, id);
     return total;
   });
   const total = tx.immediate();

@@ -75,7 +75,7 @@ A.sections.dashboard = async box => {
     </div>
     <div class="panel mb">
       <div class="chart-head">
-        <div><div class="eyebrow">Заказы и доходы</div><p class="muted small">Столбцы — выручка по выполненным заказам за день · линия — число заказов за день</p></div>
+        <div><div class="eyebrow">Заказы и доходы</div><p class="muted small">Столбцы — выручка по выполненным заказам (день выполнения) · линия — число записей за день</p></div>
         <div class="seg" id="chartRange">
           <button data-days="7">7 дней</button>
           <button data-days="30" class="active">30 дней</button>
@@ -202,6 +202,10 @@ function renderChart(box, data) {
   });
   // зоны наведения с тултипом
   const hit = series.map((s, i) => `<rect class="c-hit" data-i="${i}" x="${(pad.l + bw * i).toFixed(1)}" y="${pad.t}" width="${bw.toFixed(1)}" height="${ih}" fill="transparent"/>`).join('');
+  // подсказка, если за период данных нет (например, все записи на будущие даты)
+  const note = (data.totals.orders === 0 && data.totals.done === 0)
+    ? `<p class="muted small chart-note">За период ${fmtDate(data.from)} – ${fmtDate(data.to)} заказов не было${data.futureBookings ? `. Активные записи на будущие даты (${data.futureBookings} шт., ближайшая — ${fmtDateHuman(data.nearestFuture)}) в график не входят: доход показывается по дню выполнения заказа. Список записей — на вкладке «Записи»` : ''}.</p>`
+    : '';
 
   box.innerHTML = `
     <div class="chart-legend"><span><i class="lg-bar"></i>Доход, ₽</span><span><i class="lg-line"></i>Заказов за день</span></div>
@@ -210,7 +214,7 @@ function renderChart(box, data) {
         ${grid}${bars}${line}${xLabels}${hit}
       </svg>
       <div class="chart-tip" id="chartTip" hidden></div>
-    </div>`;
+    </div>${note}`;
   // тултип
   const tip = box.querySelector('#chartTip');
   box.querySelectorAll('.c-hit').forEach(r => {

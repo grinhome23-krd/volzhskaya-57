@@ -354,6 +354,19 @@ const MIGRATIONS = [
       CREATE INDEX idx_auth_codes_phone ON auth_codes(phone, purpose);
       `);
     }
+  },
+  {
+    // v4: дата выполнения заказа (done_date). Выручка, «выполнено» и график считаются
+    // по дню, когда работа фактически выполнена, — даже если запись была на будущую дату
+    // и мастер закрыл её раньше этого дня (запись на послезавтра, выполнена сегодня).
+    v: 4,
+    fn() {
+      db.exec(`
+      ALTER TABLE bookings ADD COLUMN done_date TEXT;
+      UPDATE bookings SET done_date = date WHERE status='done' AND done_date IS NULL;
+      CREATE INDEX idx_bookings_done_date ON bookings(done_date);
+      `);
+    }
   }
 ];
 
