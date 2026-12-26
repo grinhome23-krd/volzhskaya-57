@@ -180,3 +180,36 @@ function sourceTag(code) {
   const cls = code === 'admin' || code === 'phone' || code === 'walkin' ? 'tag acc' : 'tag';
   return `<span class="${cls}">${esc(ru)}</span>`;
 }
+
+/* ---------- Мультивыбор услуг (общий для админки и мастера) ---------- */
+// Список услуг с чекбоксами и живым итогом. pfx — префикс id, уникальный в рамках модалки.
+function svcMultiList(services, selectedIds, pfx) {
+  return `<div class="msvc-list" id="${pfx}List">${services.map(s => `
+    <label class="msvc-row ${selectedIds.includes(s.id) ? 'checked' : ''}">
+      <input type="checkbox" data-sid="${s.id}" data-price="${s.price}" ${selectedIds.includes(s.id) ? 'checked' : ''}>
+      <span class="msvc-name"><b>${esc(s.name)}</b><span class="muted small">${s.duration_min ? '~' + s.duration_min + ' мин' : 'услуга в архиве'}</span></span>
+      <span class="msvc-price">${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)}</span>
+    </label>`).join('')}</div>
+    <div class="money-line hl"><span>Итого за услуги</span><span class="val" id="${pfx}Total">0 ₽</span></div>`;
+}
+// Подключает пересчёт итога; возвращает геттер текущего выбора (массив id в порядке списка)
+function wireSvcMultiList(root, pfx) {
+  const recount = () => {
+    let total = 0;
+    root.querySelectorAll(`#${pfx}List input[type=checkbox]`).forEach(chk => {
+      chk.closest('.msvc-row').classList.toggle('checked', chk.checked);
+      if (chk.checked) total += Number(chk.dataset.price);
+    });
+    root.querySelector(`#${pfx}Total`).textContent = money(total);
+  };
+  root.querySelectorAll(`#${pfx}List input[type=checkbox]`).forEach(chk => chk.addEventListener('change', recount));
+  recount();
+  return () => [...root.querySelectorAll(`#${pfx}List input:checked`)].map(c => Number(c.dataset.sid));
+}
+// Активные услуги + услуги, уже входящие в заказ (могут быть в архиве — состав сохраняем)
+function mergeServices(active, items) {
+  const known = new Set(active.map(s => s.id));
+  const extra = (items || []).filter(i => i.service_id && !known.has(i.service_id))
+    .map(i => ({ id: i.service_id, name: i.name, price: i.price, duration_min: 0, price_prefix: 'exact' }));
+  return [...active, ...extra];
+}

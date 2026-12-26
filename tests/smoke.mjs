@@ -538,6 +538,70 @@ async function main() {
     ok(editTerminal.status === 409, 'Заказ в итоговом статусе не редактируется (409)');
   }
 
+  console.log('\n=== 6.5 Несколько услуг в заказе и график аналитики ===');
+  {
+    const pub = (await req('GET', '/api/public')).json;
+    const svcA = pub.services.find(s => s.name.includes('Снятие')); // 30 мин
+    const svcB = pub.services.find(s => s.name.includes('Балансировка')); // 40 мин
+    const priceSum = svcA.price + svcB.price;
+    const farDay = addDaysISO(todayStr(), 26);
+    const day27 = addDaysISO(todayStr(), 27);
+
+    // слоты по набору услуг и по явной длительности
+    const slotsMulti = await req('GET', `/api/slots?date=${farDay}&serviceIds=${svcA.id},${svcB.id}`);
+    ok(slotsMulti.status === 200 && slotsMulti.json.duration_min === 70, 'Слоты считаются по сумме длительностей выбранных услуг (70 мин)');
+    const slotsDur = await req('GET', `/api/slots?date=${farDay}&duration=45`);
+    ok(slotsDur.status === 200 && slotsDur.json.duration_min === 45, 'Слоты по явной длительности (duration=45)');
+
+    // мультизаказ с сайта: цена/длительность = суммы, состав в order_items
+    const mb = await req('POST', '/api/bookings', { name: 'Мульти Клиент', useProfile: true, serviceIds: [svcA.id, svcB.id], date: farDay, time: '10:00' }, clientC);
+    ok(mb.status === 201 && mb.json.booking.price === priceSum && mb.json.booking.duration_min === 70,
+      `Мультизаказ с сайта: цена ${mb.json?.booking?.price} (ожидается ${priceSum}) и длительность ${mb.json?.booking?.duration_min} (ожидается 70)`);
+    ok(Array.isArray(mb.json.booking.items) && mb.json.booking.items.length === 2, 'Состав мультизаказа: две позиции в order_items');
+    const mbId = mb.json.booking.id;
+
+    const cross = await req('POST', '/api/bookings', { name: 'Пересечение Клиент', phone: '+79050000778', serviceId: svcA.id, date: farDay, time: addMin('10:00', 15) });
+    ok(cross.status === 409, 'Пересечение с мультизаказом по суммарному интервалу отклонено (409)');
+
+    // кабинет клиента: состав виден, перенос сохраняет суммарную длительность
+    const upRow = (await req('GET', '/api/client/bookings/upcoming', undefined, clientC)).json.find(x => x.id === mbId);
+    ok(upRow && upRow.items_count === 2 && (upRow.items_text || '').includes(';'), 'Клиентский кабинет показывает состав мультизаказа');
+    const rs = await req('POST', `/api/client/bookings/${mbId}/reschedule`, { date: farDay, time: '12:00' }, clientC);
+    ok(rs.status === 200 && rs.json.booking.duration_min === 70 && rs.json.booking.end_time === '13:10', 'Перенос мультизаказа сохраняет суммарную длительность (12:00–13:10)');
+
+    // мастер: заказ из двух услуг, затем правка состава.
+    // На day27 действует смена мастера 12:00–19:00 (из секции 5) — заказ в её границах.
+    const ord = await req('POST', '/api/master/bookings', { channel: 'phone', name: 'Мульти От Мастера', phone: '+79050000779', serviceIds: [svcB.id, svcA.id], date: day27, time: '14:00' }, masterC);
+    ok(ord.status === 201 && ord.json.booking.price === priceSum && ord.json.booking.duration_min === 70 && ord.json.booking.items.length === 2,
+      'Мастер создал заказ из двух услуг (цена/длительность — суммы, состав записан)');
+    const editSet = await req('PUT', `/api/master/orders/${ord.json.booking.id}`, { serviceIds: [svcA.id] }, masterC);
+    ok(editSet.status === 200 && editSet.json.booking.price === svcA.price && editSet.json.booking.duration_min === 30 && editSet.json.booking.end_time === '14:30',
+      'Мастер изменил состав: цена/длительность/конец интервала пересчитаны',
+      `статус ${editSet.status}: ${JSON.stringify(editSet.json).slice(0, 180)}`);
+    const editEmpty = await req('PUT', `/api/master/orders/${ord.json.booking.id}`, { serviceIds: [] }, masterC);
+    ok(editEmpty.status === 400, 'Пустой набор услуг отклоняется (400)');
+
+    // админ: мультизаказ, правка со схлопыванием дублей
+    const aMulti = await req('POST', '/api/admin/bookings', { name: 'Админ Мульти', phone: '+79050000780', serviceIds: [svcA.id, svcB.id], date: addDaysISO(todayStr(), 28), time: '09:00', bindToClient: false }, adminC);
+    ok(aMulti.status === 201 && aMulti.json.price === priceSum && aMulti.json.duration_min === 70, 'Админ создал запись из двух услуг');
+    const aEdit = await req('PUT', `/api/admin/bookings/${aMulti.json.id}`, { serviceIds: [svcB.id, svcA.id, svcA.id] }, adminC);
+    ok(aEdit.status === 200, 'Админ изменил состав записи');
+    const aAfter = await req('GET', `/api/admin/bookings/${aMulti.json.id}`, undefined, adminC);
+    ok(aAfter.json.items.length === 2 && aAfter.json.duration_min === 70, 'Дубли услуг в составе схлопываются (2 уникальных позиции)');
+
+    // аналитика: серии по дням и итоги
+    const an = await req('GET', '/api/admin/analytics?days=30', undefined, adminC);
+    ok(an.status === 200 && an.json.series.length === 30 && an.json.totals.orders >= 1 && an.json.totals.revenue > 0,
+      `Аналитика: 30 дней, заказов ${an.json?.totals?.orders}, доход ${an.json?.totals?.revenue} ₽`);
+    ok(an.json.totals.done > 0 && an.json.avgCheck > 0, 'Аналитика: выполненные заказы и средний чек считаются');
+    const an7 = await req('GET', '/api/admin/analytics?days=7', undefined, adminC);
+    ok(an7.status === 200 && an7.json.series.length === 7, 'Аналитика: период 7 дней');
+    const anBad = await req('GET', '/api/admin/analytics?days=999', undefined, adminC);
+    ok(anBad.status === 200 && anBad.json.days === 30, 'Некорректный период аналитики → значение по умолчанию (30)');
+    const anAnon = await req('GET', '/api/admin/analytics?days=30');
+    ok(anAnon.status === 401, 'Аналитика недоступна без авторизации');
+  }
+
   console.log('\n=== 7. Сохранение данных после перезапуска сервера ===');
   {
     await stopServer();

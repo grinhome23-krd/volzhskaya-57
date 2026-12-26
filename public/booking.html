@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Онлайн-запись — ВОЛЖСКАЯ 57</title>
 <meta name="description" content="Онлайн-запись на шиномонтаж в Краснодаре: выберите услугу и удобное время. Волжская, 57, ежедневно 09:00–21:00.">
 <meta name="robots" content="noindex">
@@ -40,18 +40,22 @@
   <div class="wizard-grid" id="wizardGrid">
 
     <div id="wizardPanels">
-      <!-- Шаг 1: услуга -->
+      <!-- Шаг 1: услуги (одна или несколько) -->
       <div class="panel step-panel" data-panel="1">
-        <h2 class="panel-title">1. Выберите услугу</h2>
+        <h2 class="panel-title">1. Выберите услуги</h2>
+        <p class="muted small" style="margin:-6px 0 14px">Можно выбрать сразу несколько — стоимость и длительность посчитаются автоматически.</p>
         <div class="svc-pick" id="svcPick"><div class="loading-block w100"><div class="spinner"></div></div></div>
         <p class="form-error" id="err1"></p>
-        <div class="btn-row mt"><button class="btn primary" id="next1" disabled>Далее →</button></div>
+        <div class="btn-row mt between">
+          <span class="pick-counter" id="pickCounter"></span>
+          <button class="btn primary" id="next1" disabled>Далее →</button>
+        </div>
       </div>
 
       <!-- Шаг 2: дата и время -->
       <div class="panel step-panel hidden" data-panel="2">
         <h2 class="panel-title">2. Дата и время</h2>
-        <p class="muted small">Услуга «<b id="svcName2"></b>» занимает <span id="svcDur2"></span> мин — интервал резервируется целиком.</p>
+        <p class="muted small">Выбранные услуги занимают <b id="svcDur2">—</b> мин — интервал резервируется целиком.</p>
         <div class="date-quick" id="dateChips"></div>
         <div class="slot-grid" id="slotGrid"><div class="loading-block w100"><div class="spinner"></div></div></div>
         <p class="form-error" id="err2"></p>
@@ -92,12 +96,10 @@
     <!-- Боковая сводка -->
     <aside class="panel summary-card" id="summaryCard">
       <div class="eyebrow">Ваша запись</div>
-      <div id="summaryRows">
-        <div class="summary-row"><span>Услуга</span><span id="sumSvc">—</span></div>
-        <div class="summary-row"><span>Дата и время</span><span id="sumTime">—</span></div>
-        <div class="summary-row"><span>Длительность</span><span id="sumDur">—</span></div>
-        <div class="summary-row total"><span>Стоимость</span><span id="sumPrice">—</span></div>
-      </div>
+      <div id="sumSvcList"><div class="summary-row"><span>Услуги</span><span>—</span></div></div>
+      <div class="summary-row"><span>Дата и время</span><span id="sumTime">—</span></div>
+      <div class="summary-row"><span>Длительность</span><span id="sumDur">—</span></div>
+      <div class="summary-row total"><span>Стоимость</span><span id="sumPrice">—</span></div>
       <div class="pay-note">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
         <span id="payNote">Оплата на месте после выполнения работ — наличными.</span>

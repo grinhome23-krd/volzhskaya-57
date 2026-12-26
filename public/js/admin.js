@@ -70,6 +70,20 @@ A.sections.dashboard = async box => {
       <div class="kpi"><div class="kpi-label">Открытых смен</div><div class="kpi-value">${d.openShifts.length}</div></div>
     </div>
     <div class="panel mb">
+      <div class="chart-head">
+        <div><div class="eyebrow">Заказы и доходы</div><p class="muted small">Столбцы — выручка по выполненным заказам за день · линия — число заказов за день</p></div>
+        <div class="seg" id="chartRange">
+          <button data-days="7">7 дней</button>
+          <button data-days="30" class="active">30 дней</button>
+          <button data-days="90">90 дней</button>
+          <button data-days="180">Полгода</button>
+        </div>
+      </div>
+      <div class="chart-kpis" id="chartKpis"></div>
+      <div class="chart-box" id="chartBox"><div class="loading-block"><div class="spinner"></div></div></div>
+      <div class="chart-top" id="chartTop"></div>
+    </div>
+    <div class="panel mb">
       <div class="eyebrow">Открытые смены</div>
       ${d.openShifts.length ? d.openShifts.map(s => `<div class="money-line"><span>${esc(s.master_name)}</span><span class="val">с ${fmtDT(s.started_at)}</span></div>`).join('') : '<p class="muted">Нет открытых смен</p>'}
     </div>
@@ -81,11 +95,145 @@ A.sections.dashboard = async box => {
     </div>
     <div class="panel">
       <div class="eyebrow">Последние записи</div>
-      ${d.lastBookings.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Услуга</th><th>Источник</th><th>Статус</th></tr></thead><tbody>
-        ${d.lastBookings.map(b => `<tr><td>${b.id}</td><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.client_name)}</td><td>${esc(b.service_name)}</td><td>${sourceTag(b.source)}</td><td>${statusBadge(b.status)}</td></tr>`).join('')}
+      ${d.lastBookings.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Услуги</th><th>Источник</th><th>Статус</th></tr></thead><tbody>
+        ${d.lastBookings.map(b => `<tr><td>${b.id}</td><td>${fmtDate(b.date)} ${b.start_time}</td><td>${esc(b.client_name)}</td><td>${esc(b.service_name)}${b.items_text && b.items_text.includes(';') ? ` <span class="muted small">+${b.items_text.split(';').length - 1}</span>` : ''}</td><td>${sourceTag(b.source)}</td><td>${statusBadge(b.status)}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Записей пока нет</p>'}
     </div>`;
+  el('chartRange').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    el('chartRange').querySelectorAll('button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    loadAnalytics(Number(b.dataset.days));
+  }));
+  loadAnalytics(30);
 };
+
+/* ---------- График «Заказы и доходы» (SVG, без внешних библиотек) ---------- */
+async function loadAnalytics(days) {
+  const box = el('chartBox');
+  if (!box) return;
+  box.innerHTML = `<div class="loading-block"><div class="spinner"></div></div>`;
+  try {
+    const data = await api(`/api/admin/analytics?days=${days}`);
+    A.analyticsData = data;
+    renderChartKpis(data);
+    renderChart(box, data);
+    renderChartTop(data);
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function renderChartKpis(data) {
+  const t = data.totals;
+  el('chartKpis').innerHTML = `
+    <div class="ckpi"><span class="ckpi-v">${money(t.revenue)}</span><span class="ckpi-l">доход за ${data.days} ${pluralDays(data.days)}</span></div>
+    <div class="ckpi"><span class="ckpi-v">${t.orders}</span><span class="ckpi-l">заказов всего</span></div>
+    <div class="ckpi"><span class="ckpi-v">${t.done}</span><span class="ckpi-l">выполнено</span></div>
+    <div class="ckpi"><span class="ckpi-v">${money(data.avgCheck)}</span><span class="ckpi-l">средний чек</span></div>`;
+}
+function pluralDays(n) { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? 'день' : (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? 'дня' : 'дней'); }
+
+function renderChartTop(data) {
+  const box = el('chartTop');
+  if (!data.topServices || !data.topServices.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="chart-top-label">Популярные услуги за период:</div><div class="chart-top-chips">${data.topServices.map(s =>
+    `<span class="tag acc">${esc(s.name)} · ${s.n} шт · ${money(s.sum)}</span>`).join('')}</div>`;
+}
+
+function niceCeil(v) {
+  if (v <= 5) return 5;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+function fmtShort(v) {
+  if (v >= 1000000) return (v / 1000000).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' млн';
+  if (v >= 1000) return (v / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 0 }) + ' тыс';
+  return String(v);
+}
+
+function renderChart(box, data) {
+  const series = data.series;
+  const W = Math.max(320, box.clientWidth || 680), H = 300;
+  const pad = { l: 48, r: 42, t: 16, b: 32 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const n = series.length;
+  const maxRev = Math.max(...series.map(s => s.revenue), 1);
+  const maxOrd = Math.max(...series.map(s => s.orders), 1);
+  const niceRev = niceCeil(maxRev), niceOrd = niceCeil(maxOrd);
+  const yRev = v => pad.t + ih - (v / niceRev) * ih;
+  const yOrd = v => pad.t + ih - (v / niceOrd) * ih;
+  const bw = iw / n;
+  const barW = Math.max(2, Math.min(28, bw * 0.6));
+  const xC = i => pad.l + bw * i + bw / 2;
+  const hasData = data.totals.orders > 0;
+
+  // сетка по выручке (4 деления)
+  let grid = '';
+  for (let g = 0; g <= 4; g++) {
+    const v = niceRev * g / 4, y = yRev(v);
+    grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="rgba(64,74,66,.55)" stroke-width="1" ${g === 0 ? '' : 'stroke-dasharray="3 5"'}/>` +
+      `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" class="c-axis">${fmtShort(v)}</text>`;
+  }
+  // правая ось — заказы
+  for (let g = 0; g <= 2; g++) {
+    const v = niceOrd * g / 2;
+    grid += `<text x="${W - pad.r + 8}" y="${yOrd(v) + 4}" text-anchor="start" class="c-axis">${v}</text>`;
+  }
+  // столбцы выручки
+  let bars = '';
+  series.forEach((s, i) => {
+    if (s.revenue <= 0) return;
+    const h = Math.max(2, pad.t + ih - yRev(s.revenue));
+    bars += `<rect class="c-bar" x="${(xC(i) - barW / 2).toFixed(1)}" y="${yRev(s.revenue).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3"><title>${fmtDate(s.date)}: ${money(s.revenue)}, заказов: ${s.orders}</title></rect>`;
+  });
+  // линия заказов
+  const pts = series.map((s, i) => `${xC(i).toFixed(1)},${yOrd(s.orders).toFixed(1)}`);
+  const line = hasData ? `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--text)" stroke-width="1.8" stroke-opacity=".85" stroke-linejoin="round"/>` +
+    series.map((s, i) => `<circle cx="${xC(i).toFixed(1)}" cy="${yOrd(s.orders).toFixed(1)}" r="${n > 60 ? 2 : 3}" fill="var(--bg)" stroke="var(--text)" stroke-width="1.6"/>`).join('') : '';
+  // подписи дат (не больше 9)
+  const step = Math.max(1, Math.ceil(n / 9));
+  let xLabels = '';
+  series.forEach((s, i) => {
+    if (i % step && i !== n - 1) return;
+    xLabels += `<text x="${xC(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" class="c-axis">${s.date.slice(8)}.${s.date.slice(5, 7)}</text>`;
+  });
+  // зоны наведения с тултипом
+  const hit = series.map((s, i) => `<rect class="c-hit" data-i="${i}" x="${(pad.l + bw * i).toFixed(1)}" y="${pad.t}" width="${bw.toFixed(1)}" height="${ih}" fill="transparent"/>`).join('');
+
+  box.innerHTML = `
+    <div class="chart-legend"><span><i class="lg-bar"></i>Доход, ₽</span><span><i class="lg-line"></i>Заказов за день</span></div>
+    <div class="chart-svg-wrap">
+      <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="График заказов и доходов за ${data.days} дней">
+        ${grid}${bars}${line}${xLabels}${hit}
+      </svg>
+      <div class="chart-tip" id="chartTip" hidden></div>
+    </div>`;
+  // тултип
+  const tip = box.querySelector('#chartTip');
+  box.querySelectorAll('.c-hit').forEach(r => {
+    r.addEventListener('mousemove', e => {
+      const s = series[Number(r.dataset.i)];
+      tip.hidden = false;
+      tip.innerHTML = `<b>${fmtDateHuman(s.date)}</b><span>Доход: <b>${money(s.revenue)}</b></span><span>Заказов: <b>${s.orders}</b>${s.done ? ` · выполнено: ${s.done}` : ''}</span>`;
+      const wrap = box.querySelector('.chart-svg-wrap').getBoundingClientRect();
+      let x = e.clientX - wrap.left + 14;
+      if (x + 190 > wrap.width) x = e.clientX - wrap.left - 196;
+      tip.style.left = x + 'px';
+      tip.style.top = (e.clientY - wrap.top - 10) + 'px';
+    });
+    r.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+// перерисовка графика при изменении ширины окна
+window.addEventListener('resize', (() => {
+  let t = null;
+  return () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const box = el('chartBox');
+      if (box && A.analyticsData && document.contains(box)) renderChart(box, A.analyticsData);
+    }, 250);
+  };
+})());
 
 /* ================================ ЗАПИСИ ================================ */
 A.sections.bookings = async box => {
@@ -115,13 +263,13 @@ A.sections.bookings = async box => {
     const list = el('bkList');
     if (!rows.length) { list.innerHTML = `<div class="empty">Записей по фильтру нет.</div>`; return; }
     list.innerHTML = `<div class="table-wrap"><table class="tbl">
-      <thead><tr><th>№</th><th>Дата и время</th><th>Клиент</th><th>Услуга</th><th>Цена</th><th>Мастер</th><th>Источник</th><th>Статус</th><th>Действия</th></tr></thead>
+      <thead><tr><th>№</th><th>Дата и время</th><th>Клиент</th><th>Услуги</th><th>Цена</th><th>Мастер</th><th>Источник</th><th>Статус</th><th>Действия</th></tr></thead>
       <tbody>${rows.map(b => `
         <tr>
           <td>${b.id}</td>
           <td>${fmtDate(b.date)}, ${b.start_time}–${b.end_time}</td>
           <td>${esc(b.client_name)}<br><span class="muted small">${fmtPhone(b.client_phone)}</span></td>
-          <td>${esc(b.service_name)}</td>
+          <td>${esc(b.items_text || b.service_name)}${b.items_text && b.items_text.includes(';') ? ` <span class="muted small">${b.items_text.split(';').length} услуг</span>` : ''}</td>
           <td class="num">${money(b.items_total || b.price)}</td>
           <td>${b.master_name ? esc(b.master_name) : '<span class="muted">—</span>'}</td>
           <td><span class="tag ${b.source === 'site' ? '' : 'acc'}">${SOURCE_RU[b.source] || b.source}</span></td>
@@ -148,7 +296,9 @@ async function newBookingModal() {
     <h3>Создать запись</h3>
     <p class="modal-sub">Запись создаётся с проверкой занятости поста. Мастер закрепляется автоматически по графику смен (если на дату есть запланированные смены).</p>
     <div class="form-grid one">
-      <label class="field">Услуга<select id="nSvc">${pub.services.map(s => `<option value="${s.id}" data-dur="${s.duration_min}">${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
+      <div class="field">Услуги (можно выбрать несколько)
+        ${svcMultiList(pub.services, [], 'nSvc')}
+      </div>
       <label class="field">Дата<input type="date" id="nDate" min="${todayStr()}"></label>
       <label class="field">Свободное время<select id="nTime"><option value="">— выберите дату —</option></select></label>
       <label class="field">Имя клиента<input id="nName" maxlength="80"></label>
@@ -160,25 +310,28 @@ async function newBookingModal() {
     <p class="form-error" id="nErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="nOk">Создать</button></div>`);
   initPhoneMask(m.el.querySelector('#nPhone'));
+  const getSelected = wireSvcMultiList(m.el, 'nSvc');
   const loadSlots = async () => {
     const date = m.el.querySelector('#nDate').value;
-    const svcSel = m.el.querySelector('#nSvc');
+    const ids = getSelected();
     const timeSel = m.el.querySelector('#nTime');
-    timeSel.innerHTML = `<option value="">— выберите дату и услугу —</option>`;
-    if (!date) return;
+    timeSel.innerHTML = `<option value="">— выберите дату и услуги —</option>`;
+    if (!date || !ids.length) return;
     try {
-      const r = await api(`/api/slots?date=${date}&serviceId=${svcSel.value}`);
+      const r = await api(`/api/slots?date=${date}&serviceIds=${ids.join(',')}`);
       timeSel.innerHTML = r.closed ? `<option value="">${esc(r.reason || 'День закрыт')}</option>`
         : r.slots.length ? r.slots.map(t => `<option value="${t}">${t}</option>`).join('')
         : `<option value="">Свободных слотов нет</option>`;
     } catch (e) { timeSel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   };
   m.el.querySelector('#nDate').addEventListener('change', loadSlots);
-  m.el.querySelector('#nSvc').addEventListener('change', loadSlots);
+  m.el.querySelectorAll('#nSvcList input').forEach(c => c.addEventListener('change', loadSlots));
   m.el.querySelector('#nOk').addEventListener('click', async () => {
+    const ids = getSelected();
+    if (!ids.length) { m.el.querySelector('#nErr').textContent = 'Выберите хотя бы одну услугу'; return; }
     try {
       await api('/api/admin/bookings', { method: 'POST', body: {
-        serviceId: Number(m.el.querySelector('#nSvc').value),
+        serviceIds: ids,
         date: m.el.querySelector('#nDate').value,
         time: m.el.querySelector('#nTime').value,
         name: m.el.querySelector('#nName').value.trim(),
@@ -197,29 +350,37 @@ async function newBookingModal() {
 async function editBookingModal(id) {
   const b = await api(`/api/admin/bookings/${id}`);
   const pub = await loadPublic();
+  const editSvcs = mergeServices(pub.services, b.items || []);
+  const preIds = b.items && b.items.length ? b.items.map(i => i.service_id) : [b.service_id];
   const m = openModal(`
     <h3>Запись №${id}</h3>
-    <p class="modal-sub">Редактирование затронет журнал действий; изменение даты/времени проверяет занятость поста.</p>
-    <div class="form-grid">
+    <p class="modal-sub">Редактирование затронет журнал действий; изменение даты/времени и состава услуг проверяет занятость поста.</p>
+    <div class="form-grid one">
       <label class="field">Имя<input id="eName" value="${esc(b.client_name)}" maxlength="80"></label>
       <label class="field">Телефон<input id="ePhone" value="${esc(fmtPhone(b.client_phone))}" inputmode="tel" maxlength="20"></label>
       <label class="field">Авто<input id="eVehicle" value="${esc(b.vehicle)}" maxlength="60"></label>
-      <label class="field">Услуга<select id="eSvc">${pub.services.map(s => `<option value="${s.id}" ${s.id === b.service_id ? 'selected' : ''}>${esc(s.name)} — ${money(s.price)}</option>`).join('')}</select></label>
-      <label class="field">Дата<input type="date" id="eDate" value="${b.date}" min="${todayStr()}"></label>
-      <label class="field">Время<input type="time" id="eTime" value="${b.start_time}" step="300"></label>
+      <div class="field">Услуги записи (отметьте нужный набор — цена и длительность пересчитаются)
+        ${svcMultiList(editSvcs, preIds, 'eSvc')}
+      </div>
+      <div class="filters">
+        <label class="field">Дата<input type="date" id="eDate" value="${b.date}" min="${todayStr()}"></label>
+        <label class="field">Время<input type="time" id="eTime" value="${b.start_time}" step="300"></label>
+      </div>
       <label class="field" style="grid-column:1/-1">Комментарий<textarea id="eComment" rows="2" maxlength="500">${esc(b.comment)}</textarea></label>
     </div>
-    ${b.items && b.items.length ? `<h4 class="mt">Выполненные услуги</h4>${b.items.map(i => `<div class="summary-row"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.price * i.qty)}</span></div>`).join('')}` : ''}
     <p class="form-error" id="eErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="eOk">Сохранить</button></div>`);
   initPhoneMask(m.el.querySelector('#ePhone'));
+  const getSel = wireSvcMultiList(m.el, 'eSvc');
   m.el.querySelector('#eOk').addEventListener('click', async () => {
+    const ids = getSel();
+    if (!ids.length) { m.el.querySelector('#eErr').textContent = 'Выберите хотя бы одну услугу'; return; }
     try {
       await api(`/api/admin/bookings/${id}`, { method: 'PUT', body: {
         name: m.el.querySelector('#eName').value.trim(),
         phone: m.el.querySelector('#ePhone').value.trim(),
         vehicle: m.el.querySelector('#eVehicle').value.trim(),
-        serviceId: Number(m.el.querySelector('#eSvc').value),
+        serviceIds: ids,
         date: m.el.querySelector('#eDate').value,
         time: m.el.querySelector('#eTime').value.slice(0, 5),
         comment: m.el.querySelector('#eComment').value.trim()

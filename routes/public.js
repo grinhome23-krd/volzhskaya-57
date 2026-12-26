@@ -2,7 +2,7 @@
 'use strict';
 const express = require('express');
 const { db, logAction, getSettings } = require('../db/database');
-const { slotsForDate, createBookingTx } = require('../lib/slots');
+const { slotsForDate, createBookingTx, resolveServiceSet } = require('../lib/slots');
 const { queue } = require('../lib/notify');
 const U = require('../lib/util');
 
@@ -23,22 +23,31 @@ router.get('/public', U.wrap((req, res) => {
   });
 }));
 
-// Свободные слоты на дату
+// Свободные слоты на дату. Длительность интервала: набор услуг (serviceIds=id1,id2),
+// явная длительность (duration=мин) или одна услуга (serviceId).
 router.get('/slots', U.wrap((req, res) => {
   const date = String(req.query.date || '');
-  const serviceId = Number(req.query.serviceId);
   if (!U.validDate(date)) throw U.err(400, 'Некорректная дата');
-  const service = db.prepare('SELECT * FROM services WHERE id=? AND active=1').get(serviceId);
-  if (!service) throw U.err(400, 'Услуга недоступна');
-  const r = slotsForDate(date, service.duration_min);
-  res.json({ date, duration_min: service.duration_min, ...r });
+  let duration;
+  if (req.query.serviceIds) {
+    duration = resolveServiceSet(String(req.query.serviceIds).split(',')).duration;
+  } else if (req.query.duration !== undefined && req.query.duration !== '') {
+    duration = Math.min(600, Math.max(5, Number(req.query.duration) || 30));
+  } else {
+    const service = db.prepare('SELECT * FROM services WHERE id=? AND active=1').get(Number(req.query.serviceId));
+    if (!service) throw U.err(400, 'Услуга недоступна');
+    duration = service.duration_min;
+  }
+  const r = slotsForDate(date, duration);
+  res.json({ date, duration_min: duration, ...r });
 }));
 
-// Создание записи (гость или авторизованный клиент)
+// Создание записи (гость или авторизованный клиент). Одна или несколько услуг:
+// serviceIds: [id…] (первая в списке — основная), либо одиночный serviceId.
 router.post('/bookings', U.wrap((req, res) => {
   const b = req.body || {};
-  const service = db.prepare('SELECT * FROM services WHERE id=? AND active=1').get(Number(b.serviceId));
-  if (!service) throw U.err(400, 'Выберите услугу из списка');
+  const set = resolveServiceSet(b.serviceIds || (b.serviceId ? [b.serviceId] : []));
+  if (!set) throw U.err(400, 'Выберите хотя бы одну услугу');
   const name = U.clean(b.name, 80);
   const phone = req.user && req.user.role === 'client' && b.useProfile === true ? req.user.phone : U.normPhone(b.phone);
   if (!name || name.length < 2) throw U.err(400, 'Укажите имя');
@@ -47,19 +56,21 @@ router.post('/bookings', U.wrap((req, res) => {
     user_id: req.user && req.user.role === 'client' ? req.user.id : null,
     client_name: name, client_phone: phone,
     vehicle: U.clean(b.vehicle, 60),
-    service_id: service.id, date: String(b.date || ''), time: String(b.time || ''),
+    service_id: set.bundle.id, date: String(b.date || ''), time: String(b.time || ''),
     comment: U.clean(b.comment, 500),
-    service, source: 'site', created_by: req.user?.id ?? null
+    service: set.bundle, items: set.items, source: 'site', created_by: req.user?.id ?? null
   };
   const id = createBookingTx(data);
-  logAction(req.user?.id ?? null, req.user?.role || 'guest', 'create_booking', 'booking', id, { date: data.date, time: data.time, service: service.name }, req.ip);
-  queue('email', 'booking_created', 'Новая запись на Волжская 57', `Новая запись №${id}: ${name}, ${U.fmtPhone(phone)}, ${data.date} ${data.time}, ${service.name}`, 'booking', id);
+  logAction(req.user?.id ?? null, req.user?.role || 'guest', 'create_booking', 'booking', id, { date: data.date, time: data.time, services: set.names }, req.ip);
+  queue('email', 'booking_created', 'Новая запись на Волжская 57', `Новая запись №${id}: ${name}, ${U.fmtPhone(phone)}, ${data.date} ${data.time}, ${set.names}`, 'booking', id);
   // уведомление клиенту: MAX, если привязан, иначе SMS на номер заказа
   queue('auto', 'booking_created', 'Запись в Волжская 57',
-    `Вы записаны: ${data.date} ${data.time} — ${service.name}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
+    `Вы записаны: ${data.date} ${data.time} — ${set.names}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
     'booking', id, { userId: data.user_id ?? null, phone });
   const created = db.prepare(`
     SELECT bk.*, sv.name service_name FROM bookings bk JOIN services sv ON sv.id=bk.service_id WHERE bk.id=?`).get(id);
+  created.items = db.prepare('SELECT id, service_id, name, price, qty FROM order_items WHERE booking_id=?').all(id);
+  created.services_text = set.names;
   res.status(201).json({ ok: true, booking: created, message: 'Запись создана. Оплата на месте — наличными.' });
 }));
 

@@ -4,7 +4,7 @@ const express = require('express');
 const sessions = require('../lib/sessions');
 const { db, logAction, BUSY_STATUSES, getSettings } = require('../db/database');
 const { queue } = require('../lib/notify');
-const { createBookingTx, rescheduleBooking, dayWindow } = require('../lib/slots');
+const { createBookingTx, rescheduleBooking, dayWindow, resolveServiceSet } = require('../lib/slots');
 const U = require('../lib/util');
 
 const router = express.Router();
@@ -32,10 +32,42 @@ router.get('/dashboard', U.wrap((req, res) => {
     FROM shifts sh JOIN users u ON u.id=sh.master_id LEFT JOIN shift_reports r ON r.shift_id=sh.id
     WHERE sh.status='closed' ORDER BY sh.closed_at DESC LIMIT 5`).all();
   const lastBookings = db.prepare(`
-    SELECT bk.id, bk.date, bk.start_time, bk.status, bk.client_name, bk.client_phone, sv.name service_name, bk.source
+    SELECT bk.id, bk.date, bk.start_time, bk.status, bk.client_name, bk.client_phone, sv.name service_name, bk.source,
+           (SELECT GROUP_CONCAT(oi.name, '; ') FROM order_items oi WHERE oi.booking_id=bk.id) items_text
     FROM bookings bk JOIN services sv ON sv.id=bk.service_id ORDER BY bk.created_at DESC, bk.id DESC LIMIT 10`).all();
   const newCount = db.prepare("SELECT COUNT(*) n FROM bookings WHERE status='new'").get().n;
   res.json({ today, bookingsToday, doneToday, postLoadPercent: Math.round(busy / openMin * 100), busyMinutes: busy, openMinutes: openMin, monthRevenue, masters, openShifts, lastClosed, lastBookings, newCount });
+}));
+
+// ------------------------------------------------------------- Аналитика
+// Динамика заказов и доходов по дням для графика на «Обзоре».
+router.get('/analytics', U.wrap((req, res) => {
+  const today = U.todayStr();
+  const days = [7, 30, 90, 180].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const from = U.addDays(today, -(days - 1));
+  const rows = db.prepare(`
+    SELECT date,
+           COUNT(*) AS orders,
+           SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done,
+           SUM(CASE WHEN status='done' THEN price ELSE 0 END) AS revenue
+    FROM bookings WHERE date>=? AND date<=? GROUP BY date`).all(from, today);
+  const byDate = Object.fromEntries(rows.map(r => [r.date, r]));
+  const series = [];
+  for (let i = 0; i < days; i++) {
+    const d = U.addDays(from, i);
+    const r = byDate[d];
+    series.push({ date: d, orders: r?.orders || 0, done: r?.done || 0, revenue: r?.revenue || 0 });
+  }
+  const totals = series.reduce((a, x) => ({ orders: a.orders + x.orders, done: a.done + x.done, revenue: a.revenue + x.revenue }), { orders: 0, done: 0, revenue: 0 });
+  res.json({
+    from, to: today, days, series, totals,
+    avgCheck: totals.done ? Math.round(totals.revenue / totals.done) : 0,
+    topServices: db.prepare(`
+      SELECT oi.name, SUM(oi.qty) n, SUM(oi.price*oi.qty) sum
+      FROM order_items oi JOIN bookings bk ON bk.id=oi.booking_id
+      WHERE bk.date>=? AND bk.date<=? AND bk.status='done'
+      GROUP BY oi.name ORDER BY sum DESC LIMIT 5`).all(from, today)
+  });
 }));
 
 // ------------------------------------------------------------- Записи
@@ -66,8 +98,8 @@ router.get('/bookings/:id', U.wrap((req, res) => {
 
 router.post('/bookings', U.wrap((req, res) => {
   const b = req.body || {};
-  const service = db.prepare('SELECT * FROM services WHERE id=? AND active=1').get(Number(b.serviceId));
-  if (!service) throw U.err(400, 'Выберите активную услугу');
+  const set = resolveServiceSet(b.serviceIds || (b.serviceId ? [b.serviceId] : []));
+  if (!set) throw U.err(400, 'Выберите хотя бы одну услугу');
   const phone = U.normPhone(b.phone);
   if (!phone) throw U.err(400, 'Некорректный телефон');
   const name = U.clean(b.name, 80);
@@ -79,46 +111,65 @@ router.post('/bookings', U.wrap((req, res) => {
   }
   const id = createBookingTx({
     user_id: userId, client_name: name, client_phone: phone,
-    vehicle: U.clean(b.vehicle, 60), service_id: service.id,
+    vehicle: U.clean(b.vehicle, 60), service_id: set.bundle.id,
     date: String(b.date || ''), time: String(b.time || ''),
-    comment: U.clean(b.comment, 500), service, source: 'admin', created_by: req.user.id
+    comment: U.clean(b.comment, 500), service: set.bundle, items: set.items, source: 'admin', created_by: req.user.id
   });
-  logAction(req.user.id, 'admin', 'admin_create_booking', 'booking', id, { client: name, date: b.date, time: b.time }, req.ip);
+  logAction(req.user.id, 'admin', 'admin_create_booking', 'booking', id, { client: name, date: b.date, time: b.time, services: set.names }, req.ip);
   // уведомление клиенту: MAX, если привязан, иначе SMS на номер заказа
   queue('auto', 'booking_created', 'Запись в Волжская 57',
-    `Вы записаны: ${b.date} ${b.time} — ${service.name}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
+    `Вы записаны: ${b.date} ${b.time} — ${set.names}. Заказ №${id}. Отмена и перенос — в кабинете клиента или по телефону.`,
     'booking', id, { userId, phone });
-  res.status(201).json({ ok: true, id });
+  res.status(201).json({ ok: true, id, services_text: set.names, price: set.price, duration_min: set.duration });
 }));
 
-// Редактирование записи (клиент, авто, комментарий, услуга, дата/время — с проверкой конфликтов)
+// Редактирование записи (клиент, авто, комментарий, набор услуг, дата/время — с проверкой конфликтов)
 router.put('/bookings/:id', U.wrap((req, res) => {
   const id = Number(req.params.id);
   const cur = db.prepare('SELECT * FROM bookings WHERE id=?').get(id);
   if (!cur) throw U.err(404, 'Запись не найдена');
   const b = req.body || {};
-  const newServiceId = b.serviceId !== undefined ? Number(b.serviceId) : cur.service_id;
+  // набор услуг: serviceIds (несколько) или одиночный serviceId; не передан — без изменений.
+  // requireActive: false — в составе заказа может быть уже архивная услуга
+  const newSet = b.serviceIds !== undefined ? resolveServiceSet(b.serviceIds, { requireActive: false })
+    : (b.serviceId !== undefined ? resolveServiceSet([b.serviceId], { requireActive: false }) : null);
+  const bundle = newSet ? newSet.bundle : null;
   const newDate = b.date !== undefined ? String(b.date) : cur.date;
   const newTime = b.time !== undefined ? String(b.time) : cur.start_time;
-  const serviceChanged = newServiceId !== cur.service_id;
+  const serviceChanged = !!bundle && (bundle.id !== cur.service_id || bundle.duration_min !== cur.duration_min);
   const timeChanged = newDate !== cur.date || newTime !== cur.start_time;
   if (['done', 'cancelled_client', 'cancelled_admin', 'no_show'].includes(cur.status) && (serviceChanged || timeChanged)) {
     throw U.err(409, 'Запись с итоговым статусом нельзя переносить или менять услугу');
   }
-  const service = db.prepare('SELECT * FROM services WHERE id=?').get(newServiceId);
-  if (!service) throw U.err(400, 'Услуга не найдена');
   const tx = db.transaction(() => {
     if (timeChanged) {
-      rescheduleBooking(id, newDate, newTime, service);
+      rescheduleBooking(id, newDate, newTime, bundle || { duration_min: cur.duration_min });
+    } else if (serviceChanged) {
+      // состав/длительность изменились без переноса времени: пересчитать конец интервала
+      const startMin = U.toMin(cur.start_time), endMin = startMin + bundle.duration_min;
+      if (endMin > 24 * 60) throw U.err(400, 'Услуги не помещаются в сутки — измените время записи');
+      const conflict = db.prepare(`
+        SELECT id FROM bookings WHERE date=? AND id != ? AND status IN (${BUSY_STATUSES.map(() => '?').join(',')})
+          AND start_time < ? AND end_time > ? LIMIT 1`)
+        .get(cur.date, id, ...BUSY_STATUSES, U.toTime(endMin), U.toTime(startMin));
+      if (conflict) throw U.err(409, `Новый состав услуг занимает до ${U.toTime(endMin)} и пересекается с другой записью. Измените время.`);
+      db.prepare(`UPDATE bookings SET service_id=?, price=?, duration_min=?, end_time=?, updated_at=datetime('now') WHERE id=?`)
+        .run(bundle.id, bundle.price, bundle.duration_min, U.toTime(endMin), id);
     }
     const name = b.name !== undefined ? U.clean(b.name, 80) : cur.client_name;
     const phone = b.phone !== undefined ? U.normPhone(b.phone) : cur.client_phone;
     if (b.phone !== undefined && !phone) throw U.err(400, 'Некорректный телефон');
     if (name.length < 2) throw U.err(400, 'Укажите имя клиента');
-    db.prepare(`UPDATE bookings SET client_name=?, client_phone=?, vehicle=?, comment=?, service_id=?, price=?, updated_at=datetime('now') WHERE id=?`)
+    db.prepare(`UPDATE bookings SET client_name=?, client_phone=?, vehicle=?, comment=?, updated_at=datetime('now') WHERE id=?`)
       .run(name, phone, b.vehicle !== undefined ? U.clean(b.vehicle, 60) : cur.vehicle,
-        b.comment !== undefined ? U.clean(b.comment, 500) : cur.comment,
-        newServiceId, serviceChanged ? service.price : cur.price, id);
+        b.comment !== undefined ? U.clean(b.comment, 500) : cur.comment, id);
+    // состав услуг заказа: при явном списке — ровно выбранный набор; цена = сумма набора
+    if (newSet) {
+      db.prepare('UPDATE bookings SET price=? WHERE id=?').run(bundle.price, id);
+      db.prepare('DELETE FROM order_items WHERE booking_id=?').run(id);
+      const ins = db.prepare('INSERT INTO order_items(booking_id,service_id,name,price,qty) VALUES(?,?,?,?,?)');
+      for (const it of newSet.items) ins.run(id, it.service_id, it.name, it.price, it.qty);
+    }
     return true;
   });
   tx.immediate();
@@ -152,8 +203,8 @@ router.post('/bookings/:id/reschedule', U.wrap((req, res) => {
   const cur = db.prepare('SELECT * FROM bookings WHERE id=?').get(id);
   if (!cur) throw U.err(404, 'Запись не найдена');
   if (!['new', 'confirmed'].includes(cur.status)) throw U.err(409, 'Переносить можно только записи в статусах «Новая» и «Подтверждена»');
-  const service = db.prepare('SELECT * FROM services WHERE id=?').get(cur.service_id);
-  rescheduleBooking(id, String(req.body?.date || ''), String(req.body?.time || ''), service);
+  // длительность сохраняется (в т.ч. суммарная для заказа из нескольких услуг)
+  rescheduleBooking(id, String(req.body?.date || ''), String(req.body?.time || ''), { duration_min: cur.duration_min });
   logAction(req.user.id, 'admin', 'admin_reschedule_booking', 'booking', id, { from: `${cur.date} ${cur.start_time}`, to: `${req.body?.date} ${req.body?.time}` }, req.ip);
   res.json({ ok: true });
 }));

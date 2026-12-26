@@ -89,7 +89,9 @@ async function newOrderModal() {
     <p class="modal-sub">Заказ, поступивший по телефону или от клиента в мастерской. Он сразу закрепляется за вами; проверяется занятость поста.</p>
     <div class="form-grid one">
       <label class="field">Источник заказа<select id="noChan"><option value="phone">📞 Заказ по телефону</option><option value="walkin">🚗 Клиент пришёл лично</option></select></label>
-      <label class="field">Услуга<select id="noSvc">${services.map(s => `<option value="${s.id}">${esc(s.name)} — ${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)} · ~${s.duration_min} мин</option>`).join('')}</select></label>
+      <div class="field">Услуги (можно выбрать несколько)
+        ${svcMultiList(services, [], 'noSvc')}
+      </div>
       <label class="field">Дата<input type="date" id="noDate" value="${today}" min="${today}"></label>
       <label class="field">Время (пусто = «сейчас»)<input type="time" id="noTime" step="300"></label>
       <label class="field">Имя клиента<input id="noName" maxlength="80"></label>
@@ -100,11 +102,14 @@ async function newOrderModal() {
     <p class="form-error" id="noErr"></p>
     <div class="btn-row mt"><button class="btn primary" id="noOk">Создать заказ</button></div>`);
   initPhoneMask(m.el.querySelector('#noPhone'));
+  const getSelected = wireSvcMultiList(m.el, 'noSvc');
   m.el.querySelector('#noOk').addEventListener('click', async () => {
+    const ids = getSelected();
+    if (!ids.length) { m.el.querySelector('#noErr').textContent = 'Выберите хотя бы одну услугу'; return; }
     try {
       const r = await api('/api/master/bookings', { method: 'POST', body: {
         channel: m.el.querySelector('#noChan').value,
-        serviceId: Number(m.el.querySelector('#noSvc').value),
+        serviceIds: ids,
         date: m.el.querySelector('#noDate').value,
         time: m.el.querySelector('#noTime').value.slice(0, 5),
         name: m.el.querySelector('#noName').value.trim(),
@@ -283,7 +288,10 @@ async function orderDetailsModal(id, keepOpen) {
         <span>${esc(i.name)} × ${i.qty}</span>
         <span class="btn-row"><b>${money(i.price * i.qty)}</b>
         ${d.canEditItems && services.length ? `<button class="btn ghost small" data-rmitem="${i.id}">×</button>` : ''}</span></div>`).join('')
-    : `<p class="muted small">Дополнительные работы не добавлены. Основная услуга — «${esc(bk.service_name)}».</p>`;
+    : `<p class="muted small">Состав заказа — основная услуга «${esc(bk.service_name)}».</p>`;
+  // для правки: активные услуги + уже входящие в заказ (даже архивные)
+  const editSvcs = mergeServices(services, d.items);
+  const preIds = d.items.length ? d.items.map(i => i.service_id) : [bk.service_id];
   const m = openModal(`
     <h3>Заказ №${bk.id} ${statusBadge(bk.status)}</h3>
     <p class="modal-sub">${sourceTag(bk.source)} · создан ${fmtDT(bk.created_at)}${bk.master_name ? ' · мастер: ' + esc(bk.master_name) : ''}</p>
@@ -291,15 +299,17 @@ async function orderDetailsModal(id, keepOpen) {
     <div class="money-lines" style="margin-bottom:14px">
       <div class="money-line"><span>Клиент</span><span class="val">${esc(bk.client_name)} · ${fmtPhone(bk.client_phone)}</span></div>
       <div class="money-line"><span>Время</span><span class="val">${fmtDate(bk.date)}, ${bk.start_time}–${bk.end_time}</span></div>
-      <div class="money-line"><span>Услуга</span><span class="val">${esc(bk.service_name)} · ${money(bk.price)}</span></div>
+      <div class="money-line"><span>Состав заказа</span><span class="val">${esc(d.items.map(i => i.name + (i.qty > 1 ? ' × ' + i.qty : '')).join(' + ') || bk.service_name)} · ${money(bk.price)}</span></div>
       ${bk.vehicle ? `<div class="money-line"><span>Авто</span><span class="val">${esc(bk.vehicle)}</span></div>` : ''}
       ${bk.comment ? `<div class="money-line"><span>Комментарий</span><span class="val">${esc(bk.comment)}</span></div>` : ''}
     </div>
 
     ${editable ? `
     <div class="eyebrow" style="margin-bottom:8px">Изменить запись (клиент передумал / опоздал)</div>
-    <div class="form-grid">
-      <label class="field">Услуга<select id="odSvc">${services.map(s => `<option value="${s.id}" ${s.id === bk.service_id ? 'selected' : ''}>${esc(s.name)} — ${s.price_prefix === 'from' ? 'от ' : ''}${money(s.price)} · ~${s.duration_min} мин</option>`).join('') || `<option value="${bk.service_id}">${esc(bk.service_name)}</option>`}</select></label>
+    <div class="form-grid one">
+      <div class="field">Услуги заказа (отметьте нужный набор — время и цена пересчитаются)
+        ${svcMultiList(editSvcs, preIds, 'odSvc')}
+      </div>
       <div class="filters">
         <label class="field">Дата<input type="date" id="odDate" value="${bk.date}" min="${todayStr()}"></label>
         <label class="field">Время<input type="time" id="odTime" value="${bk.start_time}" step="300"></label>
@@ -308,7 +318,7 @@ async function orderDetailsModal(id, keepOpen) {
       <label class="field">Комментарий<input id="odComment" maxlength="500" value="${esc(bk.comment)}"></label>
     </div>
     <div class="btn-row mt"><button class="btn primary small" id="odSave">Сохранить изменения</button></div>
-    <p class="muted small">При изменении времени проверяется занятость поста и график мастеров; заказ останется закреплён за вами, если график не назначит другой смены.</p>` : `<p class="muted small">Заказ в итоговом статусе — редактирование недоступно.</p>`}
+    <p class="muted small">При изменении времени и состава проверяется занятость поста и график мастеров; заказ останется закреплён за вами, если график не назначит другой смены.</p>` : `<p class="muted small">Заказ в итоговом статусе — редактирование недоступно.</p>`}
 
     <div class="eyebrow" style="margin:16px 0 8px">Дополнительные работы${d.canEditItems && services.length ? ' (можно менять до завершения)' : ''}</div>
     <div id="odItems">${itemsHtml}</div>
@@ -327,19 +337,24 @@ async function orderDetailsModal(id, keepOpen) {
     <p class="form-error" id="odErr"></p>`, { wide: true });
 
   const refreshModal = () => { m.close(); orderDetailsModal(id, true); refresh(); };
-  if (editable) m.el.querySelector('#odSave').addEventListener('click', async () => {
-    try {
-      await api(`/api/master/orders/${id}`, { method: 'PUT', body: {
-        serviceId: Number(m.el.querySelector('#odSvc')?.value || bk.service_id),
-        date: m.el.querySelector('#odDate')?.value || bk.date,
-        time: m.el.querySelector('#odTime')?.value.slice(0, 5) || bk.start_time,
-        vehicle: m.el.querySelector('#odVehicle')?.value.trim() ?? '',
-        comment: m.el.querySelector('#odComment')?.value.trim() ?? ''
-      } });
-      toast('Заказ обновлён. Клиенту отправлено уведомление об изменении.');
-      refreshModal();
-    } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
-  });
+  if (editable) {
+    const getSel = wireSvcMultiList(m.el, 'odSvc');
+    m.el.querySelector('#odSave').addEventListener('click', async () => {
+      const ids = getSel();
+      if (!ids.length) { m.el.querySelector('#odErr').textContent = 'Выберите хотя бы одну услугу'; return; }
+      try {
+        await api(`/api/master/orders/${id}`, { method: 'PUT', body: {
+          serviceIds: ids,
+          date: m.el.querySelector('#odDate')?.value || bk.date,
+          time: m.el.querySelector('#odTime')?.value.slice(0, 5) || bk.start_time,
+          vehicle: m.el.querySelector('#odVehicle')?.value.trim() ?? '',
+          comment: m.el.querySelector('#odComment')?.value.trim() ?? ''
+        } });
+        toast('Заказ обновлён. Клиенту отправлено уведомление об изменении.');
+        refreshModal();
+      } catch (e) { m.el.querySelector('#odErr').textContent = e.message; }
+    });
+  }
   m.el.querySelectorAll('[data-rmitem]').forEach(b => b.addEventListener('click', async () => {
     try {
       const rest = d.items.filter(i => i.id !== Number(b.dataset.rmitem)).map(i => ({ serviceId: i.service_id, qty: i.qty }));

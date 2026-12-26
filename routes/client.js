@@ -14,7 +14,9 @@ router.use(sessions.requireRole('client'));
 const OWN_SQL = `
   SELECT bk.id, bk.date, bk.start_time, bk.end_time, bk.duration_min, bk.status, bk.comment, bk.price,
          bk.vehicle, bk.cancel_reason, bk.created_at,
-         sv.name service_name, sv.id service_id, sv.price_prefix
+         sv.name service_name, sv.id service_id, sv.price_prefix,
+         (SELECT COUNT(*) FROM order_items oi WHERE oi.booking_id=bk.id) items_count,
+         (SELECT GROUP_CONCAT(oi.name, '; ') FROM order_items oi WHERE oi.booking_id=bk.id) items_text
   FROM bookings bk JOIN services sv ON sv.id=bk.service_id
   WHERE bk.user_id = ?`;
 const isFuture = b => b.date > U.todayStr() || (b.date === U.todayStr() && U.toMin(b.start_time) >= U.nowMinutes());
@@ -59,8 +61,8 @@ router.post('/bookings/:id/reschedule', U.wrap((req, res) => {
   if (!['new', 'confirmed'].includes(row.status)) throw U.err(409, 'Переносить можно только записи в статусах «Новая» и «Подтверждена»');
   if (!isFuture(row)) throw U.err(409, 'Нельзя перенести запись на прошедшее время');
   const { date, time } = req.body || {};
-  const service = db.prepare('SELECT * FROM services WHERE id=?').get(row.service_id);
-  rescheduleBooking(row.id, String(date || ''), String(time || ''), service);
+  // длительность сохраняется (в т.ч. суммарная для заказа из нескольких услуг)
+  rescheduleBooking(row.id, String(date || ''), String(time || ''), { duration_min: row.duration_min });
   logAction(req.user.id, 'client', 'reschedule_booking', 'booking', row.id, { from: `${row.date} ${row.start_time}`, to: `${date} ${time}` }, req.ip);
   queue('email', 'booking_rescheduled', 'Перенос записи — Волжская 57', `Запись №${row.id} перенесена: ${row.date} ${row.start_time} → ${date} ${time}.`, 'booking', row.id);
   const updated = db.prepare('SELECT * FROM bookings WHERE id=?').get(row.id);
